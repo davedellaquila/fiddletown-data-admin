@@ -42,6 +42,19 @@ service cloud.firestore {
       allow write: if signedIn();
     }
 
+    // Postcard poll (public page: buddy-system postcard-poll/): anyone may
+    // read the four counters; the only public write is casting a vote —
+    // creating a counter at exactly 1, or incrementing an existing counter
+    // by exactly 1, with no other fields. No deletes, ever.
+    match /postcardVotes/{design} {
+      allow read: if true;
+      allow create: if request.resource.data.keys().hasOnly(['count'])
+        && request.resource.data.count == 1;
+      allow update: if request.resource.data.keys().hasOnly(['count'])
+        && request.resource.data.count == resource.data.count + 1;
+      allow delete: if false;
+    }
+
     // Admin-only collections.
     match /eventCandidates/{candidateId} {
       allow read, write: if signedIn();
