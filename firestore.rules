@@ -1,4 +1,5 @@
 rules_version = '2';
+// Release marker 2026-12-16: isAdmin() pattern + postcardVotes admin delete (de1ae620 content). This comment bump exists so a deploy cannot mistake this file for an already-released older ruleset.
 
 // Firestore security rules for SSA Admin (Fiddletown Events).
 // Mirrors the Supabase RLS model:
