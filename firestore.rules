@@ -1,0 +1,48 @@
+rules_version = '2';
+
+// Firestore security rules for SSA Admin (Fiddletown Events).
+// Mirrors the Supabase RLS model:
+//   - Published, non-deleted events + keywords: public read (powers the widget)
+//   - Everything else: authenticated users only (Dave's admin)
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    // Events: public can read published, non-deleted rows.
+    // NOTE: unauthenticated list queries MUST filter
+    //   status == 'published' AND deleted_at == null,
+    // otherwise the query is rejected.
+    match /events/{eventId} {
+      allow read: if signedIn()
+        || (resource.data.status == 'published'
+            && resource.data.deleted_at == null);
+      allow write: if signedIn();
+    }
+
+    // Keywords: public read (autocomplete + widget filters), admin write.
+    match /keywords/{keywordId} {
+      allow read: if true;
+      allow write: if signedIn();
+    }
+
+    // Admin-only collections.
+    match /eventCandidates/{candidateId} {
+      allow read, write: if signedIn();
+    }
+    match /eventSources/{sourceId} {
+      allow read, write: if signedIn();
+    }
+    match /locations/{locationId} {
+      allow read, write: if signedIn();
+    }
+    match /routes/{routeId} {
+      allow read, write: if signedIn();
+    }
+    match /wineries/{wineryId} {
+      allow read, write: if signedIn();
+    }
+  }
+}
