@@ -47,12 +47,20 @@ service cloud.firestore {
     // creating a counter at exactly 1, or incrementing an existing counter
     // by exactly 1, with no other fields. No deletes, ever.
     match /postcardVotes/{design} {
+      // The poll admin: the ONE place this email lives. If Dave's Google
+      // sign-in presents a different email, change it here and redeploy.
+      function isPollAdmin() {
+        return request.auth != null
+          && request.auth.token.email == 'dave@dellaquila.com';
+      }
       allow read: if true;
       allow create: if request.resource.data.keys().hasOnly(['count'])
         && request.resource.data.count == 1;
       allow update: if request.resource.data.keys().hasOnly(['count'])
         && request.resource.data.count == resource.data.count + 1;
-      allow delete: if false;
+      // Only the poll admin may delete (that's the page's Reset votes).
+      // Everyone else — anonymous or signed in — stays denied.
+      allow delete: if isPollAdmin();
     }
 
     // Admin-only collections.
