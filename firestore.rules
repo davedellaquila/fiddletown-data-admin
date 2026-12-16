@@ -28,14 +28,25 @@ service cloud.firestore {
       allow write: if signedIn();
     }
 
+    // Locations: public can read published, non-deleted rows (mirrors
+    // the Supabase RLS the Places pages ran on). Location docs carry
+    // `status` and `deleted_at` fields, copied from Supabase by the
+    // migration, same as events.
+    // NOTE: unauthenticated list queries MUST filter
+    //   status == 'published' AND deleted_at == null,
+    // otherwise the query is rejected.
+    match /locations/{locationId} {
+      allow read: if signedIn()
+        || (resource.data.status == 'published'
+            && resource.data.deleted_at == null);
+      allow write: if signedIn();
+    }
+
     // Admin-only collections.
     match /eventCandidates/{candidateId} {
       allow read, write: if signedIn();
     }
     match /eventSources/{sourceId} {
-      allow read, write: if signedIn();
-    }
-    match /locations/{locationId} {
       allow read, write: if signedIn();
     }
     match /routes/{routeId} {
