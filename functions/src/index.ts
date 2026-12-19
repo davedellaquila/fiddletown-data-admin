@@ -247,7 +247,7 @@ const WIDGET_FIELDS = [
   'id', 'name', 'slug', 'host_org', 'start_date', 'end_date',
   'start_time', 'end_time', 'location', 'website_url', 'image_url',
   'recurrence', 'sort_order', 'description', 'short_description',
-  'is_signature_event', 'status', 'created_at', 'keywordNames',
+  'is_signature_event', 'status', 'created_at', 'keywordNames', 'cost',
 ] as const;
 
 export const rebuildWidgetJson = onDocumentWritten(
