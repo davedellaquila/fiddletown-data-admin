@@ -69,6 +69,22 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    // Experiences (Gold Country Experience Registry, PRD v1.0 §5):
+    // a separate collection — Places says where, Events says when,
+    // Experiences says what can be booked, for how much, from whom.
+    // The public reads only Live, non-deleted listings (an
+    // unauthenticated list query MUST filter status == 'live' AND
+    // deleted_at == null, like events/locations). Dave's admin reads
+    // and writes everything; the admin page is token-gated by the same
+    // isAdmin() check. Every record carries deleted_at present-and-
+    // null from creation — the Places lesson.
+    match /experiences/{experienceId} {
+      allow read: if isAdmin()
+        || (resource.data.status == 'live'
+            && resource.data.deleted_at == null);
+      allow write: if isAdmin();
+    }
+
     // Admin-only collections.
     match /eventCandidates/{candidateId} {
       allow read, write: if signedIn();
