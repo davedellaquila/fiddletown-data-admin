@@ -1,75 +1,53 @@
 /**
- * Supabase queries for event candidate triage.
- * @see docs/API_CONTRACTS.md#event-candidates
+ * Firestore queries for event candidate triage.
+ * Approve flows call the Cloud Functions (ports of the old plpgsql RPCs).
  */
 
-import type { SupabaseClient } from '@supabase/supabase-js'
+import { httpsCallable, type Functions } from 'firebase/functions'
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  orderBy,
+  query,
+  updateDoc,
+  where,
+  type Firestore,
+} from 'firebase/firestore'
 import type { EventCandidate, EventCandidateStatus } from '../types/models'
 import { normalizeCandidateDescriptions } from '../utils/normalizeCandidateText'
 
-const CANDIDATE_SELECT = `
-  id,
-  source_id,
-  source_name,
-  source_url,
-  candidate_key,
-  title,
-  host_org,
-  start_date,
-  end_date,
-  start_time,
-  end_time,
-  location,
-  short_description,
-  description,
-  image_url,
-  website_url,
-  raw_text,
-  extraction_confidence,
-  priority,
-  status,
-  duplicate_event_id,
-  reviewed_at,
-  review_notes,
-  discovered_at,
-  last_seen_at,
-  created_at,
-  updated_at,
-  duplicate_event:events!event_candidates_duplicate_event_id_fkey(name)
-`
-
-type CandidateRow = Omit<EventCandidate, 'duplicate_event_name'> & {
-  duplicate_event?: { name: string } | { name: string }[] | null
-}
-
-function mapCandidate(row: CandidateRow): EventCandidate {
-  const dup = row.duplicate_event
-  const duplicate_event_name = Array.isArray(dup) ? dup[0]?.name ?? null : dup?.name ?? null
-  const { duplicate_event: _dup, ...rest } = row
-  return normalizeCandidateDescriptions({ ...rest, duplicate_event_name })
-}
-
 export async function fetchEventCandidates(
-  client: SupabaseClient,
+  db: Firestore,
   statuses?: EventCandidateStatus[]
 ): Promise<EventCandidate[]> {
-  let query = client.from('event_candidates').select(CANDIDATE_SELECT)
-  if (statuses?.length) {
-    query = query.in('status', statuses)
+  const constraints = []
+  if (statuses?.length) constraints.push(where('status', 'in', statuses))
+  const snap = await getDocs(query(collection(db, 'eventCandidates'), ...constraints))
+
+  const rows: EventCandidate[] = []
+  for (const d of snap.docs) {
+    const data = d.data() as Omit<EventCandidate, 'id' | 'duplicate_event_name'>
+    let duplicate_event_name: string | null = null
+    if (data.duplicate_event_id) {
+      const dupSnap = await getDoc(doc(db, 'events', data.duplicate_event_id))
+      if (dupSnap.exists()) duplicate_event_name = (dupSnap.data().name as string) ?? null
+    }
+    rows.push(normalizeCandidateDescriptions({
+      ...data,
+      id: d.id,
+      duplicate_event_name,
+    } as EventCandidate))
   }
-  const { data, error } = await query
-  if (error) throw error
-  return (data as unknown as CandidateRow[]).map(mapCandidate)
+  return rows
 }
 
-export async function fetchEventSources(client: SupabaseClient) {
-  const { data, error } = await client
-    .from('event_sources')
-    .select('id, name, active')
-    .eq('active', true)
-    .order('name')
-  if (error) throw error
-  return data ?? []
+export async function fetchEventSources(db: Firestore) {
+  const snap = await getDocs(
+    query(collection(db, 'eventSources'), where('active', '==', true), orderBy('name'))
+  )
+  return snap.docs.map((d) => ({ id: d.id, ...(d.data() as { name: string; active: boolean }) }))
 }
 
 export type CandidateUpdatePayload = Pick<
@@ -90,85 +68,68 @@ export type CandidateUpdatePayload = Pick<
 >
 
 export async function updateEventCandidate(
-  client: SupabaseClient,
+  db: Firestore,
   id: string,
   payload: CandidateUpdatePayload
-): Promise<EventCandidate> {
-  const { data, error } = await client
-    .from('event_candidates')
-    .update({ ...payload, updated_at: new Date().toISOString() })
-    .eq('id', id)
-    .select(CANDIDATE_SELECT)
-    .single()
-  if (error) throw error
-  return mapCandidate(data as unknown as CandidateRow)
+): Promise<void> {
+  await updateDoc(doc(db, 'eventCandidates', id), {
+    ...payload,
+    updated_at: new Date().toISOString(),
+  })
 }
 
 export async function rejectEventCandidate(
-  client: SupabaseClient,
+  db: Firestore,
   id: string,
   reviewNotes: string | null
-): Promise<EventCandidate> {
-  const { data, error } = await client
-    .from('event_candidates')
-    .update({
-      status: 'rejected',
-      reviewed_at: new Date().toISOString(),
-      review_notes: reviewNotes,
-      updated_at: new Date().toISOString(),
-    })
-    .eq('id', id)
-    .select(CANDIDATE_SELECT)
-    .single()
-  if (error) throw error
-  return mapCandidate(data as unknown as CandidateRow)
+): Promise<void> {
+  const now = new Date().toISOString()
+  await updateDoc(doc(db, 'eventCandidates', id), {
+    status: 'rejected',
+    reviewed_at: now,
+    review_notes: reviewNotes,
+    updated_at: now,
+  })
 }
 
 export async function approveEventCandidateAsDraft(
-  client: SupabaseClient,
+  functions: Functions,
   candidateId: string
 ): Promise<string> {
-  const { data, error } = await client.rpc('approve_event_candidate_as_draft', {
-    p_candidate_id: candidateId,
-  })
-  if (error) throw error
-  return data as string
+  const fn = httpsCallable<{ candidateId: string }, { eventId: string }>(
+    functions,
+    'approveCandidateAsDraft'
+  )
+  const { data } = await fn({ candidateId })
+  return data.eventId
 }
 
 export async function approveEventCandidateAndPublish(
-  client: SupabaseClient,
+  functions: Functions,
   candidateId: string,
   keywordNames: string[]
 ): Promise<string> {
   const normalized = [...new Set(keywordNames.map((k) => k.trim().toLowerCase()).filter(Boolean))]
-  const { data, error } = await client.rpc('approve_event_candidate_and_publish', {
-    p_candidate_id: candidateId,
-    p_keyword_names: normalized,
-  })
-  if (error) throw error
-  return data as string
+  const fn = httpsCallable<{ candidateId: string; keywordNames: string[] }, { eventId: string }>(
+    functions,
+    'approveCandidateAndPublish'
+  )
+  const { data } = await fn({ candidateId, keywordNames: normalized })
+  return data.eventId
 }
 
-export async function fetchEventById(client: SupabaseClient, eventId: string) {
-  const { data, error } = await client
-    .from('events')
-    .select('id, name, slug, status')
-    .eq('id', eventId)
-    .maybeSingle()
-  if (error) throw error
-  return data
+export async function fetchEventById(db: Firestore, eventId: string) {
+  const snap = await getDoc(doc(db, 'events', eventId))
+  if (!snap.exists()) return null
+  const d = snap.data()
+  return { id: snap.id, name: d.name as string, slug: d.slug as string, status: d.status as string }
 }
 
 export async function verifyCandidateStatus(
-  client: SupabaseClient,
+  db: Firestore,
   candidateId: string,
   expectedStatus: EventCandidateStatus
 ) {
-  const { data, error } = await client
-    .from('event_candidates')
-    .select('id, status, reviewed_at')
-    .eq('id', candidateId)
-    .single()
-  if (error) throw error
-  return data?.status === expectedStatus
+  const snap = await getDoc(doc(db, 'eventCandidates', candidateId))
+  return snap.exists() && (snap.data().status as string) === expectedStatus
 }

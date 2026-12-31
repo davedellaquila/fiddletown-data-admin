@@ -13,7 +13,7 @@
  * - Status management (draft, published, archived)
  * 
  * Data Model:
- * - Locations are stored in Supabase 'locations' table
+ * - Locations are stored in the Firestore 'locations' collection
  * - Uses soft deletes (deleted_at timestamp) instead of hard deletes
  * - Slug is auto-generated from name if not provided
  * - Sort order determines display sequence
@@ -21,7 +21,9 @@
  * @module Locations
  */
 import { useEffect, useRef, useState } from 'react'
-import { supabase } from '../lib/supabaseClient'
+import { auth, db } from '../lib/firebaseClient'
+import { fetchActiveDocs, softDeleteDoc, updateDocStatus, saveDoc } from '../../shared/api/firestoreQueries'
+import { collection, doc, getDocs, query, updateDoc, where, writeBatch } from 'firebase/firestore'
 import FormField from '../shared/components/FormField'
 import AutoSaveEditDialog from '../shared/components/AutoSaveEditDialog'
 import ActionMenu, { ActionMenuItem } from '../shared/components/ActionMenu'
@@ -175,12 +177,17 @@ export default function Locations({ darkMode = false, sidebarCollapsed = false }
    */
   const exportCSV = async () => {
     // Fetch fresh rows (respect current filter)
-    let query = supabase.from('locations').select('name,slug,region,short_description,website_url,status,sort_order').is('deleted_at', null).order('sort_order', { ascending: true }).order('name')
-    if (q.trim()) query = query.ilike('name', `%${q}%`)
-    const { data, error } = await query
-    if (error) { alert(error.message); return }
+    let data: Location[]
+    try {
+      data = await fetchActiveDocs<Location>(db, 'locations', [
+        { field: 'sort_order', direction: 'asc' },
+        { field: 'name', direction: 'asc' },
+      ])
+      const needle = q.trim().toLowerCase()
+      if (needle) data = data.filter(r => r.name.toLowerCase().includes(needle))
+    } catch (e: any) { alert(e.message); return }
     const headers = ['name','slug','region','short_description','website_url','status','sort_order']
-    const csv = toCSV(data || [], headers)
+    const csv = toCSV(data, headers)
     // Create download link and trigger download
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
     const a = document.createElement('a')
@@ -306,8 +313,7 @@ export default function Locations({ darkMode = false, sidebarCollapsed = false }
       return
     }
     // Get current user for created_by field
-    const { data: session } = await supabase.auth.getSession()
-    const uid = session.session?.user.id || null
+    const uid = auth.currentUser?.uid ?? null
   
     // Map preview data to database payload
     const payload = importPreview.map(r => ({
@@ -322,12 +328,17 @@ export default function Locations({ darkMode = false, sidebarCollapsed = false }
     }))
   
     // Upsert: update if slug exists, insert if new
-    const { error } = await supabase
-      .from('locations')
-      .upsert(payload, { onConflict: 'slug' })
-  
-    if (error) {
-      setImportErrors([error.message])
+    try {
+      for (const row of payload) {
+        const snap = await getDocs(query(collection(db, 'locations'), where('slug', '==', row.slug)))
+        if (!snap.empty) {
+          await saveDoc(db, 'locations', snap.docs[0].id, row)
+        } else {
+          await saveDoc(db, 'locations', undefined, row)
+        }
+      }
+    } catch (e: any) {
+      setImportErrors([e.message])
       return
     }
     // Clear import state and reload data
@@ -348,20 +359,25 @@ export default function Locations({ darkMode = false, sidebarCollapsed = false }
    */
   const load = async () => {
     setLoading(true)
-    let query = supabase.from('locations').select('*').is('deleted_at', null).order('sort_order', { ascending: true }).order('name')
-    // Apply search filter if query exists
-    if (q.trim()) query = query.ilike('name', `%${q}%`)
-    const { data, error } = await query
-    
-    // Debug logging (can be removed in production)
-    console.log('Load query result:', { data, error })
-    console.log('Records found:', data?.length || 0)
-    if (data) {
+    try {
+      let data = await fetchActiveDocs<Location>(db, 'locations', [
+        { field: 'sort_order', direction: 'asc' },
+        { field: 'name', direction: 'asc' },
+      ])
+      // Apply search filter if query exists
+      const needle = q.trim().toLowerCase()
+      if (needle) data = data.filter(r => r.name.toLowerCase().includes(needle))
+      
+      // Debug logging (can be removed in production)
+      console.log('Load query result:', { data })
+      console.log('Records found:', data.length)
       console.log('Record names:', data.map(r => ({ id: r.id, name: r.name, deleted_at: r.deleted_at, created_by: r.created_by })))
+      
+      setRows(data)
+    } catch (e: any) {
+      alert(e.message)
+      setRows([])
     }
-    
-    if (error) alert(error.message)
-    setRows(data ?? [])
     setLoading(false)
   }
 
@@ -403,7 +419,7 @@ export default function Locations({ darkMode = false, sidebarCollapsed = false }
    * - created_by: current user ID
    */
   const startNew = async () => {
-    const { data: session } = await supabase.auth.getSession()
+    const uid = auth.currentUser?.uid ?? null
     setEditing({
       id: '',
       name: '',
@@ -411,9 +427,22 @@ export default function Locations({ darkMode = false, sidebarCollapsed = false }
       region: '',
       short_description: '',
       website_url: '',
+      category: null,
+      address: null,
+      city: null,
+      latitude: null,
+      longitude: null,
+      long_description: null,
+      phone: null,
+      photo_url: null,
+      photo_credit: null,
+      photos: [],
+      distance_miles: null,
+      attribution: null,
+      attribution_source: null,
       status: 'draft',
       sort_order: 1000,
-      created_by: session.session?.user.id ?? null,
+      created_by: uid,
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
       deleted_at: null
@@ -440,8 +469,8 @@ export default function Locations({ darkMode = false, sidebarCollapsed = false }
   
     if (payload.id) {
       // UPDATE existing location
-      const { error } = await supabase.from('locations')
-        .update({
+      try {
+        await updateDoc(doc(db, 'locations', payload.id), {
           name: payload.name,
           slug: payload.slug,
           region: payload.region,
@@ -449,19 +478,16 @@ export default function Locations({ darkMode = false, sidebarCollapsed = false }
           website_url: payload.website_url,
           status: payload.status,
           sort_order: payload.sort_order,
+          updated_at: new Date().toISOString(),
         })
-        .eq('id', payload.id)
-      if (error) { alert(error.message); return }
+      } catch (e: any) { alert(e.message); return }
     } else {
       // INSERT new location
-      // Remove fields that Postgres will generate
+      // Remove fields that Firestore will generate
       const { id, created_at, updated_at, deleted_at, ...insertable } = payload
-      const { data, error } = await supabase.from('locations')
-        .insert(insertable)
-        .select()
-        .single()
-      if (error) { alert(error.message); return }
-      payload.id = data!.id
+      try {
+        payload.id = await saveDoc(db, 'locations', undefined, insertable as Record<string, unknown>)
+      } catch (e: any) { alert(e.message); return }
     }
   
     // Close dialog unless suppressClose is true
@@ -475,8 +501,10 @@ export default function Locations({ darkMode = false, sidebarCollapsed = false }
    * Changes status to 'published' (makes it visible to public)
    */
   const publishRow = async (id: string) => {
-    const { error } = await supabase.from('locations').update({ status: 'published' }).eq('id', id)
-    if (error) alert(error.message); else load()
+    try {
+      await updateDocStatus(db, 'locations', id, 'published')
+      load()
+    } catch (e: any) { alert(e.message) }
   }
 
   /**
@@ -485,8 +513,10 @@ export default function Locations({ darkMode = false, sidebarCollapsed = false }
    * Changes status to 'archived' (hides from public but keeps in database)
    */
   const archiveRow = async (id: string) => {
-    const { error } = await supabase.from('locations').update({ status: 'archived' }).eq('id', id)
-    if (error) alert(error.message); else load()
+    try {
+      await updateDocStatus(db, 'locations', id, 'archived')
+      load()
+    } catch (e: any) { alert(e.message) }
   }
 
   /**
@@ -501,20 +531,13 @@ export default function Locations({ darkMode = false, sidebarCollapsed = false }
     
     console.log('Deleting location with ID:', id)
     
-    const { data, error } = await supabase
-      .from('locations')
-      .update({ deleted_at: new Date().toISOString() })
-      .eq('id', id)
-      .select()
-    
-    console.log('Delete operation result:', { data, error })
-    
-    if (error) {
-      alert(`Delete failed: ${error.message}`)
-    } else {
+    try {
+      await softDeleteDoc(db, 'locations', id)
       console.log('Delete successful, reloading data...')
       // Force a fresh reload to ensure the UI updates
       await load()
+    } catch (e: any) {
+      alert(`Delete failed: ${e.message}`)
     }
   }
 
@@ -526,8 +549,13 @@ export default function Locations({ darkMode = false, sidebarCollapsed = false }
    */
   const bulkPublish = async () => {
     if (!selectedIds.size) { alert('Select at least one location.'); return }
-    const { error } = await supabase.from('locations').update({ status: 'published' }).in('id', Array.from(selectedIds))
-    if (error) alert(error.message); else { await load(); setSelectedIds(new Set()) }
+    try {
+      const now = new Date().toISOString()
+      const b = writeBatch(db)
+      Array.from(selectedIds).forEach(id => b.update(doc(db, 'locations', id), { status: 'published', updated_at: now }))
+      await b.commit()
+    } catch (e: any) { alert(e.message); return }
+    await load(); setSelectedIds(new Set())
   }
 
   /**
@@ -538,8 +566,13 @@ export default function Locations({ darkMode = false, sidebarCollapsed = false }
    */
   const bulkArchive = async () => {
     if (!selectedIds.size) { alert('Select at least one location.'); return }
-    const { error } = await supabase.from('locations').update({ status: 'archived' }).in('id', Array.from(selectedIds))
-    if (error) alert(error.message); else { await load(); setSelectedIds(new Set()) }
+    try {
+      const now = new Date().toISOString()
+      const b = writeBatch(db)
+      Array.from(selectedIds).forEach(id => b.update(doc(db, 'locations', id), { status: 'archived', updated_at: now }))
+      await b.commit()
+    } catch (e: any) { alert(e.message); return }
+    await load(); setSelectedIds(new Set())
   }
 
   /**
@@ -552,8 +585,13 @@ export default function Locations({ darkMode = false, sidebarCollapsed = false }
   const bulkDelete = async () => {
     if (!selectedIds.size) { alert('Select at least one location.'); return }
     if (!confirm('Soft delete selected locations?')) return
-    const { error } = await supabase.from('locations').update({ deleted_at: new Date().toISOString() }).in('id', Array.from(selectedIds))
-    if (error) alert(error.message); else { await load(); setSelectedIds(new Set()) }
+    try {
+      const now = new Date().toISOString()
+      const b = writeBatch(db)
+      Array.from(selectedIds).forEach(id => b.update(doc(db, 'locations', id), { deleted_at: now, updated_at: now }))
+      await b.commit()
+    } catch (e: any) { alert(e.message); return }
+    await load(); setSelectedIds(new Set())
   }
 
   /**

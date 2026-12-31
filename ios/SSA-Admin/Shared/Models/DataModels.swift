@@ -46,13 +46,26 @@ struct Location: Identifiable, Codable {
     var region: String?
     var shortDescription: String?
     var websiteUrl: String?
+    var category: String?
+    var address: String?
+    var city: String?
+    var latitude: Double?
+    var longitude: Double?
+    var longDescription: String?
+    var phone: String?
+    var photoUrl: String?
+    var photoCredit: String?
+    var photos: [String]?
+    var distanceMiles: Double?
+    var attribution: String?
+    var attributionSource: String?
     var status: Status
     var sortOrder: Int?
     var createdBy: String?
     var createdAt: String
     var updatedAt: String
     var deletedAt: String?
-    
+
     enum CodingKeys: String, CodingKey {
         case id
         case name
@@ -60,6 +73,19 @@ struct Location: Identifiable, Codable {
         case region
         case shortDescription = "short_description"
         case websiteUrl = "website_url"
+        case category
+        case address
+        case city
+        case latitude
+        case longitude
+        case longDescription = "long_description"
+        case phone
+        case photoUrl = "photo_url"
+        case photoCredit = "photo_credit"
+        case photos
+        case distanceMiles = "distance_miles"
+        case attribution
+        case attributionSource = "attribution_source"
         case status
         case sortOrder = "sort_order"
         case createdBy = "created_by"

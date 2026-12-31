@@ -18,7 +18,9 @@
  * @module Wineries
  */
 import { useEffect, useState } from 'react'
-import { supabase } from '../lib/supabaseClient'
+import { auth, db } from '../lib/firebaseClient'
+import { fetchActiveDocs, softDeleteDoc, updateDocStatus, saveDoc } from '../../shared/api/firestoreQueries'
+import { collection, doc, getDocs, query, updateDoc, where } from 'firebase/firestore'
 
 /**
  * Convert string to URL-friendly slug
@@ -105,12 +107,17 @@ export default function Wineries() {
 
   const exportCSV = async () => {
     // fetch fresh rows (respect current filter)
-    let query = supabase.from('wineries').select('name,slug,region,short_description,website_url,status,sort_order').is('deleted_at', null).order('sort_order', { ascending: true }).order('name')
-    if (q.trim()) query = query.ilike('name', `%${q}%`)
-    const { data, error } = await query
-    if (error) { alert(error.message); return }
+    let data: Winery[]
+    try {
+      data = await fetchActiveDocs<Winery>(db, 'wineries', [
+        { field: 'sort_order', direction: 'asc' },
+        { field: 'name', direction: 'asc' },
+      ])
+      const needle = q.trim().toLowerCase()
+      if (needle) data = data.filter(r => r.name.toLowerCase().includes(needle))
+    } catch (e: any) { alert(e.message); return }
     const headers = ['name','slug','region','short_description','website_url','status','sort_order']
-    const csv = toCSV(data || [], headers)
+    const csv = toCSV(data, headers)
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
     const a = document.createElement('a')
     a.href = URL.createObjectURL(blob)
@@ -168,8 +175,7 @@ export default function Wineries() {
       alert('Fix errors before import')
       return
     }
-    const { data: session } = await supabase.auth.getSession()
-    const uid = session.session?.user.id || null
+    const uid = auth.currentUser?.uid ?? null
   
     const payload = importPreview.map(r => ({
       name: r.name,
@@ -182,12 +188,17 @@ export default function Wineries() {
       created_by: uid
     }))
   
-    const { error } = await supabase
-      .from('wineries')
-      .upsert(payload, { onConflict: 'slug' })
-  
-    if (error) {
-      setImportErrors([error.message])
+    try {
+      for (const row of payload) {
+        const snap = await getDocs(query(collection(db, 'wineries'), where('slug', '==', row.slug)))
+        if (!snap.empty) {
+          await saveDoc(db, 'wineries', snap.docs[0].id, row)
+        } else {
+          await saveDoc(db, 'wineries', undefined, row)
+        }
+      }
+    } catch (e: any) {
+      setImportErrors([e.message])
       return
     }
     setImportPreview(null)
@@ -199,18 +210,25 @@ export default function Wineries() {
 
   const load = async () => {
     setLoading(true)
-    let query = supabase.from('wineries').select('*').is('deleted_at', null).order('sort_order', { ascending: true }).order('name')
-    if (q.trim()) query = query.ilike('name', `%${q}%`)
-    const { data, error } = await query
-    if (error) alert(error.message)
-    setRows(data ?? [])
+    try {
+      let data = await fetchActiveDocs<Winery>(db, 'wineries', [
+        { field: 'sort_order', direction: 'asc' },
+        { field: 'name', direction: 'asc' },
+      ])
+      const needle = q.trim().toLowerCase()
+      if (needle) data = data.filter(r => r.name.toLowerCase().includes(needle))
+      setRows(data)
+    } catch (e: any) {
+      alert(e.message)
+      setRows([])
+    }
     setLoading(false)
   }
 
   useEffect(() => { load() }, [q])
 
   const startNew = async () => {
-    const { data: session } = await supabase.auth.getSession()
+    const uid = auth.currentUser?.uid ?? null
     setEditing({
       id: '',
       name: '',
@@ -220,7 +238,7 @@ export default function Wineries() {
       website_url: '',
       status: 'draft',
       sort_order: 1000,
-      created_by: session.session?.user.id ?? null,
+      created_by: uid,
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
       deleted_at: null
@@ -236,8 +254,8 @@ export default function Wineries() {
     }
   
     if (payload.id) {
-      const { error } = await supabase.from('wineries')
-        .update({
+      try {
+        await updateDoc(doc(db, 'wineries', payload.id), {
           name: payload.name,
           slug: payload.slug,
           region: payload.region,
@@ -245,17 +263,14 @@ export default function Wineries() {
           website_url: payload.website_url,
           status: payload.status,
           sort_order: payload.sort_order,
+          updated_at: new Date().toISOString(),
         })
-        .eq('id', payload.id)
-      if (error) { alert(error.message); return }
+      } catch (e: any) { alert(e.message); return }
     } else {
       const { id, created_at, updated_at, deleted_at, ...insertable } = payload
-      const { data, error } = await supabase.from('wineries')
-        .insert(insertable)
-        .select()
-        .single()
-      if (error) { alert(error.message); return }
-      payload.id = data!.id
+      try {
+        payload.id = await saveDoc(db, 'wineries', undefined, insertable as Record<string, unknown>)
+      } catch (e: any) { alert(e.message); return }
     }
   
     setEditing(null)
@@ -263,19 +278,25 @@ export default function Wineries() {
   }
 
   const publishRow = async (id: string) => {
-    const { error } = await supabase.from('wineries').update({ status: 'published' }).eq('id', id)
-    if (error) alert(error.message); else load()
+    try {
+      await updateDocStatus(db, 'wineries', id, 'published')
+      load()
+    } catch (e: any) { alert(e.message) }
   }
 
   const archiveRow = async (id: string) => {
-    const { error } = await supabase.from('wineries').update({ status: 'archived' }).eq('id', id)
-    if (error) alert(error.message); else load()
+    try {
+      await updateDocStatus(db, 'wineries', id, 'archived')
+      load()
+    } catch (e: any) { alert(e.message) }
   }
 
   const softDelete = async (id: string) => {
     if (!confirm('Delete this winery? (soft delete)')) return
-    const { error } = await supabase.from('wineries').update({ deleted_at: new Date().toISOString() }).eq('id', id)
-    if (error) alert(error.message); else load()
+    try {
+      await softDeleteDoc(db, 'wineries', id)
+      load()
+    } catch (e: any) { alert(e.message) }
   }
 
   return (

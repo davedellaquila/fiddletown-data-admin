@@ -1,6 +1,6 @@
 # Events widget (Squarespace)
 
-Public events calendar for Sports Car Adventures. Data from Supabase; UI from a GitHub Pages–hosted script loaded by Squarespace.
+Public events calendar for Sports Car Adventures. Data from the Firebase-hosted widget/events.json (rebuilt by Cloud Function); UI from a GitHub Pages–hosted script loaded by Squarespace.
 
 **Full publishing guide:** [docs/EVENTS_PUBLISHING.md](../../../docs/EVENTS_PUBLISHING.md)
 
@@ -33,7 +33,7 @@ Or double-click `event-list-dev.html`. It loads `event-list.js` and calls `SSWid
 
 - Change `event-list.js` in this directory.
 - Refresh the browser to test.
-- Use DevTools for layout, filters, and Supabase fetch debugging.
+- Use DevTools for layout, filters, and widget JSON fetch debugging.
 
 ### 3. Sync and deploy
 
@@ -56,9 +56,8 @@ Squarespace only needs a mount element, the hosted script, and an init call:
 <script>
   SSWidgets.renderEvents({
     mount: '#events-list',
-    url: 'https://ydftcebaftngcdjvxrgl.supabase.co',
-    key: '…',  // anon key in Squarespace
     limit: 200
+    // jsonUrl: '…'  // optional override; defaults to the Firebase-hosted widget/events.json
   });
 </script>
 ```
@@ -70,7 +69,7 @@ Do not paste `event-list.html` into Code Injection for routine updates.
 ## Code structure (inside `event-list.js`)
 
 - Widget initialization and `sessionStorage` caching
-- Supabase fetch (events, then keywords / `event_keywords`)
+- Static JSON fetch (`widget/events.json`, rebuilt by the `rebuildWidgetJson` Cloud Function)
 - Client-side date and keyword filtering
 - List, grid, and calendar renderers
 - Event handlers (layout, filters, info popovers, pull-to-refresh)

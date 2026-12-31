@@ -6,7 +6,7 @@ import {
   getMagicLinkCooldownSeconds,
   isMagicLinkRateLimitMessage,
   sendMagicLinkEmail,
-} from '../../lib/magicLinkAuth'
+} from '../../lib/firebaseAuth'
 
 interface DevSignInPromptProps {
   darkMode: boolean
@@ -20,7 +20,7 @@ interface DevSignInPromptProps {
 export default function DevSignInPrompt({
   darkMode,
   title = 'Sign in to load live data',
-  description = 'Candidates require an authenticated Supabase session. Send a magic link, then complete sign-in in this same browser window.',
+  description = 'Candidates require an authenticated session. Send a magic link, then complete sign-in in this same browser window.',
 }: DevSignInPromptProps) {
   const [email, setEmail] = useState('')
   const [pastedLink, setPastedLink] = useState('')
@@ -99,7 +99,7 @@ export default function DevSignInPrompt({
 
     try {
       setVerifying(true)
-      const result = await completeMagicLinkSignIn(pastedLink)
+      const result = await completeMagicLinkSignIn(pastedLink, email)
       if (result.ok === false) {
         setErrorMsg(result.message)
         return
@@ -213,7 +213,7 @@ export default function DevSignInPrompt({
               border: `1px solid ${darkMode ? '#1d4ed8' : '#bfdbfe'}`,
             }}
           >
-            A magic link was already requested. Supabase may keep limiting email for a couple of minutes, so check your inbox or try again when the timer finishes.
+            A magic link was already requested. Email sending may be limited for a couple of minutes, so check your inbox or try again when the timer finishes.
           </div>
         )}
 
@@ -257,7 +257,7 @@ export default function DevSignInPrompt({
           <label style={{ fontSize: 14, fontWeight: 600 }}>Paste magic link here</label>
           <textarea
             ref={linkFieldRef}
-            placeholder="https://ydftcebaftngcdjvxrgl.supabase.co/auth/v1/verify?token=…&type=magiclink&redirect_to=…"
+            placeholder="https://fiddletown-events.firebaseapp.com/__/auth/action?mode=signIn&oobCode=…&apiKey=…"
             value={pastedLink}
             onChange={(e) => setPastedLink(e.target.value)}
             onPaste={() => window.requestAnimationFrame(resizeLinkField)}
@@ -299,7 +299,7 @@ export default function DevSignInPrompt({
 
         <p style={{ margin: '16px 0 0', fontSize: 12, color: muted, lineHeight: 1.5 }}>
           Redirect target for this browser: <code>{redirectUrl}</code>. Check spam for mail from{' '}
-          <code>noreply@mail.app.supabase.io</code>.
+          <code>noreply@fiddletown-events.firebaseapp.com</code>.
         </p>
       </div>
     </div>

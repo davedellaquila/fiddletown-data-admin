@@ -1,10 +1,12 @@
 /**
- * Dev-only automatic Supabase sign-in (no magic link).
+ * Dev-only automatic Firebase sign-in (no magic link).
  * Requires VITE_DEV_AUTH_EMAIL + VITE_DEV_AUTH_PASSWORD in web/.env.local.
+ * The account must exist as an Email/Password user in Firebase Authentication.
  * @see docs/DEVELOPMENT_AUTH.md
  */
+import { signInWithEmailAndPassword } from 'firebase/auth'
+import { auth } from './firebaseClient'
 import { IS_DEVELOPMENT_MODE } from './devMode'
-import { supabase } from './supabaseClient'
 
 let devSignInPromise: Promise<boolean> | null = null
 let lastDevAuthError: string | null = null
@@ -29,21 +31,22 @@ export async function ensureDevAuthenticated(): Promise<boolean> {
     return false
   }
 
-  const { data: existing } = await supabase.auth.getSession()
-  if (existing.session) {
+  await auth.authStateReady()
+  if (auth.currentUser) {
     lastDevAuthError = null
     return true
   }
 
   if (!devSignInPromise) {
     devSignInPromise = (async () => {
-      const email = import.meta.env.VITE_DEV_AUTH_EMAIL!.trim()
-      const password = import.meta.env.VITE_DEV_AUTH_PASSWORD!
+      const email = (import.meta.env.VITE_DEV_AUTH_EMAIL as string).trim()
+      const password = import.meta.env.VITE_DEV_AUTH_PASSWORD as string
 
-      const { error } = await supabase.auth.signInWithPassword({ email, password })
-      if (error) {
-        lastDevAuthError = error.message
-        console.error('[dev auth] Auto sign-in failed:', error.message)
+      try {
+        await signInWithEmailAndPassword(auth, email, password)
+      } catch (e: any) {
+        lastDevAuthError = e?.message ?? 'Dev sign-in failed'
+        console.error('[dev auth] Auto sign-in failed:', lastDevAuthError)
         return false
       }
 

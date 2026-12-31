@@ -1,0 +1,29 @@
+rules_version = '2';
+
+// Storage rules for SSA Admin (Fiddletown Events).
+// Single bucket: fiddletown-events-files (us-west1).
+// Mirrors the old Supabase buckets: event-images (public), routes (public).
+
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    // Event flyer / venue images — public read, admin write.
+    match /event-images/{allPaths=**} {
+      allow read: if true;
+      allow write: if request.auth != null;
+    }
+
+    // Route GPX / map files — public read, admin write.
+    match /routes/{allPaths=**} {
+      allow read: if true;
+      allow write: if request.auth != null;
+    }
+
+    // Widget data file (widget/events.json) — public read.
+    // Written ONLY by the publish Cloud Function via the Admin SDK.
+    match /widget/{allPaths=**} {
+      allow read: if true;
+      allow write: if false;
+    }
+  }
+}

@@ -15,15 +15,18 @@
  * - Difficulty levels (easy, moderate, challenging)
  * 
  * Data Model:
- * - Routes are stored in Supabase 'routes' table
- * - GPX files are stored in Supabase Storage 'routes' bucket
+ * - Routes are stored in the Firestore 'routes' collection
+ * - GPX files are stored in Firebase Storage under 'routes/'
  * - Uses soft deletes (deleted_at timestamp)
  * - Slug is auto-generated from name if not provided
  * 
  * @module Routes
  */
 import { useEffect, useRef, useState } from 'react'
-import { supabase } from '../lib/supabaseClient'
+import { auth, db, storage, storagePublicUrl } from '../lib/firebaseClient'
+import { fetchActiveDocs, softDeleteDoc, updateDocStatus, saveDoc } from '../../shared/api/firestoreQueries'
+import { collection, doc, getDocs, query, updateDoc, where, writeBatch } from 'firebase/firestore'
+import { ref, uploadBytes } from 'firebase/storage'
 import FormField from '../shared/components/FormField'
 import ModalDialog from '../shared/components/ModalDialog'
 import AutoSaveEditDialog from '../shared/components/AutoSaveEditDialog'
@@ -222,16 +225,18 @@ export default function Routes({ darkMode = false, sidebarCollapsed = false }: R
    */
   const load = async () => {
     setLoading(true)
-    let query = supabase
-      .from('routes')
-      .select('*')
-      .is('deleted_at', null)
-      .order('sort_order', { ascending: true })
-      .order('name', { ascending: true })
-    if (q.trim()) query = query.ilike('name', `%${q}%`)
-    const { data, error } = await query
-    if (error) alert(error.message)
-    setRows(data ?? [])
+    try {
+      let data = await fetchActiveDocs<RouteRow>(db, 'routes', [
+        { field: 'sort_order', direction: 'asc' },
+        { field: 'name', direction: 'asc' },
+      ])
+      const needle = q.trim().toLowerCase()
+      if (needle) data = data.filter(r => r.name.toLowerCase().includes(needle))
+      setRows(data)
+    } catch (e: any) {
+      alert(e.message)
+      setRows([])
+    }
     setLoading(false)
   }
 
@@ -245,18 +250,18 @@ export default function Routes({ darkMode = false, sidebarCollapsed = false }: R
    * Only exports non-deleted routes.
    */
   const exportCSV = async () => {
-    let query = supabase
-      .from('routes')
-      .select('name,slug,duration_minutes,start_point,end_point,difficulty,notes,status,sort_order')
-      .is('deleted_at', null)
-      .order('sort_order', { ascending: true })
-      .order('name', { ascending: true })
-    if (q.trim()) query = query.ilike('name', `%${q}%`)
-    const { data, error } = await query
-    if (error) { alert(error.message); return }
+    let data: RouteRow[]
+    try {
+      data = await fetchActiveDocs<RouteRow>(db, 'routes', [
+        { field: 'sort_order', direction: 'asc' },
+        { field: 'name', direction: 'asc' },
+      ])
+      const needle = q.trim().toLowerCase()
+      if (needle) data = data.filter(r => r.name.toLowerCase().includes(needle))
+    } catch (e: any) { alert(e.message); return }
 
     const headers = ['name','slug','duration_minutes','start_point','end_point','difficulty','notes','status','sort_order']
-    const csv = toCSV(data || [], headers)
+    const csv = toCSV(data, headers)
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
     const a = document.createElement('a')
     a.href = URL.createObjectURL(blob)
@@ -351,8 +356,7 @@ export default function Routes({ darkMode = false, sidebarCollapsed = false }: R
   const confirmImport = async () => {
     if (!importPreview) return
     if (importErrors.length) { alert('Fix errors before importing'); return }
-    const { data: session } = await supabase.auth.getSession()
-    const uid = session.session?.user.id ?? null
+    const uid = auth.currentUser?.uid ?? null
 
     const payload = importPreview.map(r => ({
       name: r.name,
@@ -367,11 +371,16 @@ export default function Routes({ darkMode = false, sidebarCollapsed = false }: R
       created_by: uid
     }))
 
-    const { error } = await supabase
-      .from('routes')
-      .upsert(payload, { onConflict: 'slug' })
-
-    if (error) { setImportErrors([error.message]); return }
+    try {
+      for (const row of payload) {
+        const snap = await getDocs(query(collection(db, 'routes'), where('slug', '==', row.slug)))
+        if (!snap.empty) {
+          await saveDoc(db, 'routes', snap.docs[0].id, row)
+        } else {
+          await saveDoc(db, 'routes', undefined, row)
+        }
+      }
+    } catch (e: any) { setImportErrors([e.message]); return }
 
     setImporting(false)
     setImportPreview(null)
@@ -381,7 +390,7 @@ export default function Routes({ darkMode = false, sidebarCollapsed = false }: R
   }
 
   const startNew = async () => {
-    const { data: session } = await supabase.auth.getSession()
+    const uid = auth.currentUser?.uid ?? null
     setEditing({
       id: '',
       name: '',
@@ -394,7 +403,7 @@ export default function Routes({ darkMode = false, sidebarCollapsed = false }: R
       notes: '',
       status: 'draft',
       sort_order: 1000,
-      created_by: session.session?.user.id ?? null,
+      created_by: uid,
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
       deleted_at: null
@@ -402,9 +411,9 @@ export default function Routes({ darkMode = false, sidebarCollapsed = false }: R
   }
 
   /**
-   * Upload GPX file to Supabase Storage
+   * Upload GPX file to Firebase Storage
    * 
-   * Uploads GPX files to the 'routes' storage bucket.
+   * Uploads GPX files under the 'routes/' prefix.
    * Files are organized by route slug for easy management.
    * 
    * File naming: {slug}/{timestamp}-{filename}
@@ -413,25 +422,23 @@ export default function Routes({ darkMode = false, sidebarCollapsed = false }: R
    * @returns Public URL of uploaded file, or null if upload fails
    */
   async function uploadGpx(file: File): Promise<string | null> {
-    // Ensure user is signed in (uploads are blocked for anonymous users by RLS)
-    const { data: s } = await supabase.auth.getSession()
-    if (!s.session) { pushToast('Please sign in again to upload.', 'err'); return null }
+    // Ensure user is signed in (uploads are blocked for anonymous users by security rules)
+    if (!auth.currentUser) { pushToast('Please sign in again to upload.', 'err'); return null }
 
     // Generate storage path: {slug}/{timestamp}-{filename}
     const base = (editing?.slug || slugify(editing?.name || 'route')) || crypto.randomUUID()
     const path = `${base}/${Date.now()}-${file.name.replace(/\s+/g, '_')}`
 
-    // Upload to Supabase Storage
-    const { error } = await supabase.storage.from('routes').upload(path, file, {
-      cacheControl: '3600',
-      upsert: false, // Don't overwrite existing files
-      contentType: file.type || 'application/gpx+xml'
-    })
-    if (error) { pushToast(`Upload failed: ${error.message}`, 'err'); return null }
+    // Upload to Firebase Storage
+    try {
+      await uploadBytes(ref(storage, 'routes/' + path), file, {
+        cacheControl: 'public, max-age=3600',
+        contentType: file.type || 'application/gpx+xml',
+      })
+    } catch (e: any) { pushToast(`Upload failed: ${e.message}`, 'err'); return null }
 
     // Get public URL for the uploaded file
-    const { data } = supabase.storage.from('routes').getPublicUrl(path)
-    return data.publicUrl
+    return storagePublicUrl(`routes/${path}`)
   }
 
   /**
@@ -467,8 +474,8 @@ export default function Routes({ darkMode = false, sidebarCollapsed = false }: R
 
     if (payload.id) {
       // UPDATE existing route – send only editable columns
-      const { error } = await supabase.from('routes')
-        .update({
+      try {
+        await updateDoc(doc(db, 'routes', payload.id), {
           name: payload.name,
           slug: payload.slug,
           gpx_url: payload.gpx_url,
@@ -478,16 +485,16 @@ export default function Routes({ darkMode = false, sidebarCollapsed = false }: R
           difficulty: payload.difficulty,
           notes: payload.notes,
           status: payload.status,
-          sort_order: payload.sort_order
+          sort_order: payload.sort_order,
+          updated_at: new Date().toISOString(),
         })
-        .eq('id', payload.id)
-        if (error) { pushToast(error.message, 'err'); return }
+      } catch (e: any) { pushToast(e.message, 'err'); return }
     } else {
-      // INSERT new route – strip id/timestamps so Postgres generates them
+      // INSERT new route – strip id/timestamps so Firestore generates them
       const { id, created_at, updated_at, deleted_at, ...insertable } = payload
-      const { data, error } = await supabase.from('routes').insert(insertable).select().single()
-        if (error) { pushToast(error.message, 'err'); return }
-      payload.id = data!.id
+      try {
+        payload.id = await saveDoc(db, 'routes', undefined, insertable as Record<string, unknown>)
+      } catch (e: any) { pushToast(e.message, 'err'); return }
     }
 
     // Close dialog unless suppressClose is true
@@ -502,36 +509,57 @@ export default function Routes({ darkMode = false, sidebarCollapsed = false }: R
   }
 
   const publishRow = async (id: string) => {
-    const { error } = await supabase.from('routes').update({ status: 'published' }).eq('id', id)
-    if (error) alert(error.message); else load()
+    try {
+      await updateDocStatus(db, 'routes', id, 'published')
+      load()
+    } catch (e: any) { alert(e.message) }
   }
   const archiveRow = async (id: string) => {
-    const { error } = await supabase.from('routes').update({ status: 'archived' }).eq('id', id)
-    if (error) alert(error.message); else load()
+    try {
+      await updateDocStatus(db, 'routes', id, 'archived')
+      load()
+    } catch (e: any) { alert(e.message) }
   }
   const softDelete = async (id: string) => {
     if (!confirm('Delete this route? (soft delete)')) return
-    const { error } = await supabase.from('routes').update({ deleted_at: new Date().toISOString() }).eq('id', id)
-    if (error) alert(error.message); else load()
+    try {
+      await softDeleteDoc(db, 'routes', id)
+      load()
+    } catch (e: any) { alert(e.message) }
   }
 
   const bulkPublish = async () => {
     if (!selectedIds.size) { alert('Select at least one route.'); return }
-    const { error } = await supabase.from('routes').update({ status: 'published' }).in('id', Array.from(selectedIds))
-    if (error) alert(error.message); else { await load(); setSelectedIds(new Set()) }
+    try {
+      const now = new Date().toISOString()
+      const b = writeBatch(db)
+      Array.from(selectedIds).forEach(id => b.update(doc(db, 'routes', id), { status: 'published', updated_at: now }))
+      await b.commit()
+    } catch (e: any) { alert(e.message); return }
+    await load(); setSelectedIds(new Set())
   }
 
   const bulkArchive = async () => {
     if (!selectedIds.size) { alert('Select at least one route.'); return }
-    const { error } = await supabase.from('routes').update({ status: 'archived' }).in('id', Array.from(selectedIds))
-    if (error) alert(error.message); else { await load(); setSelectedIds(new Set()) }
+    try {
+      const now = new Date().toISOString()
+      const b = writeBatch(db)
+      Array.from(selectedIds).forEach(id => b.update(doc(db, 'routes', id), { status: 'archived', updated_at: now }))
+      await b.commit()
+    } catch (e: any) { alert(e.message); return }
+    await load(); setSelectedIds(new Set())
   }
 
   const bulkDelete = async () => {
     if (!selectedIds.size) { alert('Select at least one route.'); return }
     if (!confirm('Soft delete selected routes?')) return
-    const { error } = await supabase.from('routes').update({ deleted_at: new Date().toISOString() }).in('id', Array.from(selectedIds))
-    if (error) alert(error.message); else { await load(); setSelectedIds(new Set()) }
+    try {
+      const now = new Date().toISOString()
+      const b = writeBatch(db)
+      Array.from(selectedIds).forEach(id => b.update(doc(db, 'routes', id), { deleted_at: now, updated_at: now }))
+      await b.commit()
+    } catch (e: any) { alert(e.message); return }
+    await load(); setSelectedIds(new Set())
   }
 
   const toggleSelect = (id: string, checked: boolean) => {

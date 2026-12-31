@@ -1,7 +1,20 @@
 /**
- * Sync event ↔ keyword junction rows (matches Events module behavior).
+ * Sync event keywords (Firestore).
+ *
+ * Keywords are denormalized: each event doc carries `keywordNames: string[]`
+ * (replacing the old event_keywords junction table). The `keywords`
+ * collection (doc ID = normalized name) backs autocomplete.
  */
-import type { SupabaseClient } from '@supabase/supabase-js'
+import {
+  collection,
+  doc,
+  getDocs,
+  orderBy,
+  query,
+  setDoc,
+  updateDoc,
+  type Firestore,
+} from 'firebase/firestore'
 
 export const PRICE_KEYWORDS = ['$', '$$', '$$$'] as const
 export type PriceKeyword = (typeof PRICE_KEYWORDS)[number]
@@ -100,54 +113,32 @@ export function applyDerivedPriceKeyword(
   return normalizeKeywordNames([...withoutPriceKeywords, derived])
 }
 
-export async function fetchAllKeywordNames(client: SupabaseClient): Promise<string[]> {
-  const { data, error } = await client.from('keywords').select('name').order('name')
-  if (error) throw error
-  return (data ?? []).map((row) => String(row.name).toLowerCase())
+export async function fetchAllKeywordNames(db: Firestore): Promise<string[]> {
+  const snap = await getDocs(query(collection(db, 'keywords'), orderBy('name')))
+  return snap.docs.map((d) => String((d.data() as { name: string }).name).toLowerCase())
 }
 
 export async function syncEventKeywords(
-  client: SupabaseClient,
+  db: Firestore,
   eventId: string,
   keywordNames: string[],
   priceSource?: PriceKeywordSource | null
 ): Promise<string[]> {
   const normalized = applyDerivedPriceKeyword(keywordNames, priceSource)
+  const now = new Date().toISOString()
 
-  const keywordIds: string[] = []
-  for (const keywordName of normalized) {
-    const { data: existingKeyword } = await client
-      .from('keywords')
-      .select('id')
-      .eq('name', keywordName)
-      .maybeSingle()
+  // Upsert keyword docs (doc ID = normalized name; merge = idempotent).
+  await Promise.all(
+    normalized.map((name) =>
+      setDoc(doc(db, 'keywords', name), { name, createdAt: now }, { merge: true })
+    )
+  )
 
-    if (existingKeyword?.id) {
-      keywordIds.push(existingKeyword.id)
-      continue
-    }
-
-    const { data: newKeyword, error: createError } = await client
-      .from('keywords')
-      .insert({ name: keywordName })
-      .select('id')
-      .single()
-
-    if (createError) throw createError
-    keywordIds.push(newKeyword.id)
-  }
-
-  const { error: deleteError } = await client.from('event_keywords').delete().eq('event_id', eventId)
-  if (deleteError) throw deleteError
-
-  if (keywordIds.length > 0) {
-    const junctionRecords = keywordIds.map((keywordId) => ({
-      event_id: eventId,
-      keyword_id: keywordId,
-    }))
-    const { error: insertError } = await client.from('event_keywords').insert(junctionRecords)
-    if (insertError) throw insertError
-  }
+  // Replace the event's keyword list (was: delete + re-insert junction rows).
+  await updateDoc(doc(db, 'events', eventId), {
+    keywordNames: normalized,
+    updated_at: now,
+  })
 
   return normalized
 }

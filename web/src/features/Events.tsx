@@ -34,7 +34,19 @@
 import { useEffect, useState, useRef } from 'react'
 import dupIcon from '../assets/duplicate.svg'
 import trashIcon from '../assets/trash.svg'
-import { supabase } from '../lib/supabaseClient'
+import { auth, db, storage, storagePublicUrl } from '../lib/firebaseClient'
+import {
+  collection,
+  doc,
+  getDocs,
+  limit,
+  query,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore'
+import { ref, uploadBytes } from 'firebase/storage'
+import { saveDoc } from '../../shared/api/firestoreQueries'
 import FormField from '../shared/components/FormField'
 import AutoSaveEditDialog from '../shared/components/AutoSaveEditDialog'
 import KeywordSelector from '../shared/components/KeywordSelector'
@@ -44,7 +56,7 @@ import { slugify } from '../../shared/utils/slugify'
 import { normalizeUrl, formatTimeToAMPM, convertTo24Hour, formatISO } from '../../shared/utils/dateUtils'
 import type { EventRow } from '../../shared/types/models'
 import { suggestEventKeywords } from '../../shared/utils/suggestCandidateKeywords'
-import { syncEventKeywords } from '../../shared/utils/eventKeywords'
+import { fetchAllKeywordNames, syncEventKeywords } from '../../shared/utils/eventKeywords'
 
 type DatePreset = 'upcoming' | 'today' | 'tomorrow' | 'this-weekend' | 'next-weekend' | 'next-7-days' | 'custom' | 'archive'
 
@@ -230,9 +242,16 @@ function parseBooleanField(value: unknown): boolean {
   return value === true || value === 'true' || value === '1' || value === 1
 }
 
-function eventIdsMatch(a: EventRow['id'], b: EventRow['id']): boolean {
+function eventIdsMatch(a: string | number | null | undefined, b: string | number | null | undefined): boolean {
   if (a == null || b == null) return false
   return String(a) === String(b)
+}
+
+/** Drop undefined values (Firestore rejects them in writes). */
+function stripUndefined<T extends Record<string, unknown>>(obj: T): T {
+  const out: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(obj)) if (v !== undefined) out[k] = v
+  return out as T
 }
 
 /**
@@ -366,7 +385,7 @@ export default function Events({ darkMode = false, sidebarCollapsed = false }: E
   const [to, setTo] = useState('')
   const [datePreset, setDatePreset] = useState<DatePreset>('upcoming')
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
-  const [hoverThumbId, setHoverThumbId] = useState<number | null>(null)
+  const [hoverThumbId, setHoverThumbId] = useState<string | null>(null)
   const [hoverPreviewStyle, setHoverPreviewStyle] = useState<{ top: number, left: number, height: number, width: number } | null>(null)
   const [sortBy, setSortBy] = useState<'start_date' | 'end_date' | 'name' | 'location' | 'status' | 'start_time' | 'end_time' | 'created_at'>('start_date')
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc')
@@ -645,13 +664,7 @@ export default function Events({ darkMode = false, sidebarCollapsed = false }: E
   // Load all existing keywords for autocomplete
   const loadKeywords = async () => {
     try {
-      const { data, error } = await supabase
-        .from('keywords')
-        .select('name')
-        .order('name', { ascending: true })
-      
-      if (error) throw error
-      setExistingKeywords((data ?? []).map(k => k.name))
+      setExistingKeywords(await fetchAllKeywordNames(db))
     } catch (e: any) {
       console.error('Failed to load keywords:', e)
     }
@@ -706,99 +719,56 @@ export default function Events({ darkMode = false, sidebarCollapsed = false }: E
     setLoading(true)
     setError(null)
     try {
-    let query = supabase
-      .from('events')
-        .select('id, name, slug, description, host_org, start_date, end_date, start_time, end_time, location, recurrence, website_url, image_url, status, sort_order, created_by, created_at, updated_at, deleted_at, is_signature_event')
-      .is('deleted_at', null)
-        .order('sort_order', { ascending: true })
-      .order(sortBy, { ascending: sortOrder === 'asc' })
+    // Firestore: fetch all non-deleted events. Date filtering, sorting,
+    // search, and keyword filtering are applied client-side (result sets are
+    // small; the old code already filtered search/keywords client-side).
+    const snap = await getDocs(query(collection(db, 'events'), where('deleted_at', '==', null)))
+    let allEvents = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Record<string, unknown>) })) as unknown as EventRow[]
+    allEvents.forEach(event => {
+      event.is_signature_event = parseBooleanField(event.is_signature_event)
+      // Keywords are denormalized on the event doc (was: event_keywords join).
+      event.keywords = ((event as unknown as { keywordNames?: string[] }).keywordNames ?? [])
+    })
 
-      // Only apply date filters server-side, not search
-      // For 'from' date: include events that:
-      //   - Start on/after the date, OR
-      //   - End on/after the date (even if they start before)
-      // This ensures events that span across or end exactly on the selected start date are included
-      if (from) {
-        // Use OR to include events where either start_date or end_date meets the criteria
-        // Also include events with no dates (undated events)
-        query = query.or(`start_date.gte.${from},end_date.gte.${from},and(start_date.is.null,end_date.is.null)`)
-      }
-      // For 'to' date: only include events that start on/before the date
-      if (to) query = query.lte('start_date', to)
-
-    const { data, error } = await query
-      if (error) throw error
-      const allEvents = (data ?? []) as EventRow[]
-      allEvents.forEach(event => {
-        event.is_signature_event = parseBooleanField(event.is_signature_event)
+    // Date filters — same semantics as the old server-side filters:
+    // 'from' keeps events starting/ending on-or-after the date (plus undated);
+    // 'to' keeps events starting on-or-before the date.
+    if (from || to) {
+      allEvents = allEvents.filter((event) => {
+        if (from) {
+          const passFrom =
+            (event.start_date != null && event.start_date >= from) ||
+            (event.end_date != null && event.end_date >= from) ||
+            (event.start_date == null && event.end_date == null)
+          if (!passFrom) return false
+        }
+        if (to) {
+          if (event.start_date == null || event.start_date > to) return false
+        }
+        return true
       })
+    }
 
-      // Load keywords for each event
-      const eventIds = allEvents.map(e => e.id).filter((id): id is number => id !== undefined)
-      if (eventIds.length > 0) {
-        // Fetch event_keywords relationships
-        const { data: keywordRelations, error: relationError } = await supabase
-          .from('event_keywords')
-          .select('event_id, keyword_id')
-          .in('event_id', eventIds)
-        
-        if (relationError) {
-          console.error('Error loading keyword relationships:', relationError)
-        }
-        
-        if (keywordRelations && keywordRelations.length > 0) {
-          // Get unique keyword IDs
-          const keywordIds = [...new Set(keywordRelations.map((r: any) => r.keyword_id))]
-          
-          // Fetch keyword names
-          const { data: keywords, error: keywordError } = await supabase
-            .from('keywords')
-            .select('id, name')
-            .in('id', keywordIds)
-          
-          if (keywordError) {
-            console.error('Error loading keywords:', keywordError)
-          }
-          
-          if (keywords) {
-            // Create a map of keyword_id to keyword name
-            const keywordMap = new Map<string, string>()
-            keywords.forEach((kw: any) => {
-              keywordMap.set(kw.id, kw.name.toLowerCase())
-            })
-            
-            // Group keywords by event_id
-            const keywordsByEventId = new Map<number | string, string[]>()
-            keywordRelations.forEach((relation: any) => {
-              const eventId = relation.event_id
-              const keywordName = keywordMap.get(relation.keyword_id)
-              if (keywordName) {
-                if (!keywordsByEventId.has(eventId)) {
-                  keywordsByEventId.set(eventId, [])
-                }
-                keywordsByEventId.get(eventId)!.push(keywordName)
-              }
-            })
-            
-            // Attach keywords to events
-            allEvents.forEach(event => {
-              if (event.id) {
-                event.keywords = keywordsByEventId.get(event.id) || []
-              }
-            })
-            
-            console.log('Loaded keywords for events:', keywordsByEventId)
-          }
-        } else {
-          // No keywords found, initialize empty arrays
-          allEvents.forEach(event => {
-            if (event.id) {
-              event.keywords = []
-            }
-          })
-        }
-      }
-      
+    // Sort: sort_order ASC, then the selected column (Postgres semantics: nulls last).
+    const dir = sortOrder === 'asc' ? 1 : -1
+    const cmpNullsLast = (av: unknown, bv: unknown, d: number): number => {
+      if (av == null && bv == null) return 0
+      if (av == null) return 1
+      if (bv == null) return -1
+      if (av < bv) return -1 * d
+      if (av > bv) return 1 * d
+      return 0
+    }
+    allEvents.sort(
+      (a, b) =>
+        cmpNullsLast(a.sort_order, b.sort_order, 1) ||
+        cmpNullsLast(
+          (a as unknown as Record<string, unknown>)[sortBy],
+          (b as unknown as Record<string, unknown>)[sortBy],
+          dir
+        )
+    )
+
       setAllRows(allEvents)
       allRowsRef.current = allEvents
       
@@ -849,17 +819,12 @@ export default function Events({ darkMode = false, sidebarCollapsed = false }: E
     patchEventInLists(eventId, { is_signature_event: newValue })
 
     try {
-      const { data, error } = await supabase
-        .from('events')
-        .update({ is_signature_event: newValue })
-        .eq('id', eventId)
-        .select('id, is_signature_event')
-        .single()
+      await updateDoc(doc(db, 'events', String(eventId)), {
+        is_signature_event: newValue,
+        updated_at: new Date().toISOString(),
+      })
 
-      if (error) throw error
-      if (!data) throw new Error('Update did not affect any rows')
-
-      patchEventInLists(eventId, { is_signature_event: parseBooleanField(data.is_signature_event) })
+      patchEventInLists(eventId, { is_signature_event: newValue })
     } catch (err: unknown) {
       console.error('Error updating signature event:', err)
       const message = err instanceof Error ? err.message : 'Unknown error'
@@ -869,7 +834,7 @@ export default function Events({ darkMode = false, sidebarCollapsed = false }: E
   }
 
   const startNew = async () => {
-    const { data: session } = await supabase.auth.getSession()
+    const uid = auth.currentUser?.uid ?? null
     const today = new Date().toISOString().slice(0,10)
     setEditing({
       name: 'Untitled Event',
@@ -885,7 +850,7 @@ export default function Events({ darkMode = false, sidebarCollapsed = false }: E
       image_url: null,
       status: 'draft',
       sort_order: 1000,
-      created_by: session.session?.user.id ?? null,
+      created_by: uid,
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
       deleted_at: null,
@@ -977,8 +942,7 @@ export default function Events({ darkMode = false, sidebarCollapsed = false }: E
   const confirmImport = async () => {
     if (!importPreview) return
     if (importErrors.length) { alert('Fix errors before importing'); return }
-    const { data: session } = await supabase.auth.getSession()
-    const uid = session.session?.user.id ?? null
+    const uid = auth.currentUser?.uid ?? null
 
     // Separate keywords from event data
     const eventsPayload = importPreview.map(({ keywords, ...r }) => ({
@@ -986,17 +950,28 @@ export default function Events({ darkMode = false, sidebarCollapsed = false }: E
       created_by: uid
     }))
 
-    const { data: insertedEvents, error } = await supabase
-      .from('events')
-      .upsert(eventsPayload, { onConflict: 'slug' })
-      .select('id, slug')
-
-    if (error) { setImportErrors([error.message]); return }
+    // Upsert on slug: update the existing doc when the slug matches, else insert.
+    const insertedEvents: { id: string; slug: string }[] = []
+    try {
+      for (const item of eventsPayload) {
+        const slugSnap = await getDocs(
+          query(collection(db, 'events'), where('slug', '==', item.slug), limit(1))
+        )
+        if (!slugSnap.empty) {
+          const id = slugSnap.docs[0].id
+          await updateDoc(doc(db, 'events', id), stripUndefined({ ...item, updated_at: new Date().toISOString() }))
+          insertedEvents.push({ id, slug: item.slug })
+        } else {
+          const newId = await saveDoc(db, 'events', undefined, item)
+          insertedEvents.push({ id: newId, slug: item.slug })
+        }
+      }
+    } catch (e: any) { setImportErrors([e?.message || 'Import failed']); return }
 
     // Handle keywords for imported events
     if (insertedEvents) {
       // Create a map of slug to event ID
-      const slugToIdMap = new Map<string, number>()
+      const slugToIdMap = new Map<string, string>()
       insertedEvents.forEach((e: any) => {
         if (e.slug) slugToIdMap.set(e.slug, e.id)
       })
@@ -1006,7 +981,7 @@ export default function Events({ darkMode = false, sidebarCollapsed = false }: E
         const eventId = previewItem.slug ? slugToIdMap.get(previewItem.slug) : null
         if (!eventId) continue
 
-        await syncEventKeywords(supabase, String(eventId), previewItem.keywords || [], previewItem)
+        await syncEventKeywords(db, String(eventId), previewItem.keywords || [], previewItem)
       }
     }
 
@@ -1053,8 +1028,15 @@ export default function Events({ darkMode = false, sidebarCollapsed = false }: E
     const payload = rows
       .filter(r => selectedIds.has(r.id!.toString()))
       .map(r => ({ id: r.id, status: computeStatusFromDates(r) }))
-    const { error } = await supabase.from('events').upsert(payload)
-    if (error) { alert(error.message); return }
+    try {
+      const batch = writeBatch(db)
+      const now = new Date().toISOString()
+      payload.forEach((p: any) => {
+        const { id, ...rest } = p
+        batch.update(doc(db, 'events', String(id)), stripUndefined({ ...rest, updated_at: now }))
+      })
+      await batch.commit()
+    } catch (e: any) { alert(e?.message || 'Update failed'); return }
     await load(); alert('Statuses updated from dates.')
   }
 
@@ -1064,8 +1046,15 @@ export default function Events({ darkMode = false, sidebarCollapsed = false }: E
       .filter(r => selectedIds.has(r.id!.toString()) && r.start_date && !r.end_date)
       .map(r => ({ id: r.id, end_date: r.start_date }))
     if (!payload.length) { alert('No selected rows need end dates.'); return }
-    const { error } = await supabase.from('events').upsert(payload)
-    if (error) { alert(error.message); return }
+    try {
+      const batch = writeBatch(db)
+      const now = new Date().toISOString()
+      payload.forEach((p: any) => {
+        const { id, ...rest } = p
+        batch.update(doc(db, 'events', String(id)), stripUndefined({ ...rest, updated_at: now }))
+      })
+      await batch.commit()
+    } catch (e: any) { alert(e?.message || 'Update failed'); return }
     await load(); alert('End dates filled from start dates.')
   }
 
@@ -1075,22 +1064,41 @@ export default function Events({ darkMode = false, sidebarCollapsed = false }: E
       .filter(r => selectedIds.has(r.id!.toString()) && (!r.slug || !r.slug.trim()))
       .map(r => ({ id: r.id, slug: slugify(r.name) }))
     if (!payload.length) { alert('No selected rows need slugs.'); return }
-    const { error } = await supabase.from('events').upsert(payload)
-    if (error) { alert(error.message); return }
+    try {
+      const batch = writeBatch(db)
+      const now = new Date().toISOString()
+      payload.forEach((p: any) => {
+        const { id, ...rest } = p
+        batch.update(doc(db, 'events', String(id)), stripUndefined({ ...rest, updated_at: now }))
+      })
+      await batch.commit()
+    } catch (e: any) { alert(e?.message || 'Update failed'); return }
     await load(); alert('Slugs generated.')
   }
 
   const bulkPublish = async () => {
     if (!selectedIds.size) { alert('Select at least one event.'); return }
-    const { error } = await supabase.from('events').update({ status: 'published' }).in('id', Array.from(selectedIds))
-    if (error) { alert(error.message); return }
+    try {
+      const batch = writeBatch(db)
+      const now = new Date().toISOString()
+      Array.from(selectedIds).forEach((id) =>
+        batch.update(doc(db, 'events', String(id)), { status: 'published', updated_at: now })
+      )
+      await batch.commit()
+    } catch (e: any) { alert(e?.message || 'Update failed'); return }
     await load(); setSelectedIds(new Set());
   }
 
   const bulkArchive = async () => {
     if (!selectedIds.size) { alert('Select at least one event.'); return }
-    const { error } = await supabase.from('events').update({ status: 'archived' }).in('id', Array.from(selectedIds))
-    if (error) { alert(error.message); return }
+    try {
+      const batch = writeBatch(db)
+      const now = new Date().toISOString()
+      Array.from(selectedIds).forEach((id) =>
+        batch.update(doc(db, 'events', String(id)), { status: 'archived', updated_at: now })
+      )
+      await batch.commit()
+    } catch (e: any) { alert(e?.message || 'Update failed'); return }
     await load(); setSelectedIds(new Set());
   }
 
@@ -1099,19 +1107,15 @@ export default function Events({ darkMode = false, sidebarCollapsed = false }: E
     if (!confirm('Soft delete selected events?')) return
     const ids = Array.from(selectedIds)
     try {
-      const { data, error } = await supabase
-        .from('events')
-        .update({ deleted_at: new Date().toISOString() })
-        .in('id', ids)
-        .select('id')
+      const batch = writeBatch(db)
+      const now = new Date().toISOString()
+      ids.forEach((id) =>
+        batch.update(doc(db, 'events', String(id)), { deleted_at: now, updated_at: now })
+      )
+      await batch.commit()
 
-      if (error) throw error
-      if (!data?.length) {
-        throw new Error('Delete did not affect any rows. You may not have permission to delete these events.')
-      }
-
-      for (const row of data) {
-        removeEventFromLists(row.id)
+      for (const id of ids) {
+        removeEventFromLists(id)
       }
       setSelectedIds(new Set())
     } catch (err: unknown) {
@@ -1128,86 +1132,41 @@ export default function Events({ darkMode = false, sidebarCollapsed = false }: E
     // Exclude keywords from insertable since it's not a column but a relationship
     const { id, created_at, updated_at, deleted_at, keywords, ...insertable } = copy
     const payload: any = { ...insertable, slug: newSlug, name: r.name + ' (copy)', status: 'draft', created_at: undefined, updated_at: undefined, deleted_at: null }
-    const { data: newEvent, error } = await supabase.from('events').insert(payload).select().single()
-    if (error) { alert(error.message); return }
-    
-    // Copy keyword relationships if the original event had keywords
-    if (newEvent && r.id && keywords && keywords.length > 0) {
-      // Fetch the keyword IDs for the original event
-      const { data: originalRelations } = await supabase
-        .from('event_keywords')
-        .select('keyword_id')
-        .eq('event_id', r.id)
-      
-      if (originalRelations && originalRelations.length > 0) {
-        // Create the same relationships for the new event
-        const junctionRecords = originalRelations.map(rel => ({
-          event_id: newEvent.id,
-          keyword_id: rel.keyword_id
-        }))
-        
-        const { error: keywordError } = await supabase
-          .from('event_keywords')
-          .insert(junctionRecords)
-        
-        if (keywordError) {
-          console.error('Error copying keyword relationships:', keywordError)
-        }
-      }
-    }
+    try {
+      // Keywords are denormalized on the event doc — copy the list directly.
+      await saveDoc(db, 'events', undefined, { ...payload, keywordNames: keywords ?? [] })
+    } catch (e: any) { alert(e?.message || 'Copy failed'); return }
     
     await load();
   }
 
 
   const exportCSVFiltered = async () => {
-    let query = supabase
-      .from('events')
-      .select('id, name, slug, description, host_org, start_date, end_date, start_time, end_time, location, recurrence, website_url, status, sort_order')
-      .is('deleted_at', null)
-      .order('sort_order', { ascending: true })
-      .order('start_date', { ascending: true })
+    let eventsWithKeywords: any[]
+    try {
+      const snap = await getDocs(query(collection(db, 'events'), where('deleted_at', '==', null)))
+      eventsWithKeywords = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Record<string, unknown>) })) as any[]
+    } catch (e: any) { alert(e?.message || 'Export failed'); return }
 
-    if (q) query = query.ilike('name', `%${q}%`)
-    if (from) query = query.gte('start_date', from)
-    if (to) query = query.lte('start_date', to)
-
-    const { data, error } = await query
-    if (error) { alert(error.message); return }
-    
-    // Load keywords for exported events
-    const eventIds = (data || []).map((e: any) => e.id).filter((id: any): id is number => id !== undefined)
-    const eventsWithKeywords = [...(data || [])]
-    
-    if (eventIds.length > 0) {
-      const { data: keywordData } = await supabase
-        .from('event_keywords')
-        .select('event_id, keywords(name)')
-        .in('event_id', eventIds)
-      
-      if (keywordData) {
-        const keywordsByEventId = new Map<number, string[]>()
-        keywordData.forEach((item: any) => {
-          const eventId = item.event_id
-          const keywordName = item.keywords?.name?.toLowerCase()
-          if (keywordName) {
-            if (!keywordsByEventId.has(eventId)) {
-              keywordsByEventId.set(eventId, [])
-            }
-            keywordsByEventId.get(eventId)!.push(keywordName)
-          }
-        })
-        
-        eventsWithKeywords.forEach((event: any) => {
-          event.keywords = keywordsByEventId.get(event.id)?.join(', ') || ''
-        })
-      }
-    } else {
-      eventsWithKeywords.forEach((event: any) => {
-        event.keywords = ''
-      })
+    if (q.trim()) {
+      const needle = q.trim().toLowerCase()
+      eventsWithKeywords = eventsWithKeywords.filter((e) => String(e.name ?? '').toLowerCase().includes(needle))
     }
-    
+    if (from) eventsWithKeywords = eventsWithKeywords.filter((e) => e.start_date != null && e.start_date >= from)
+    if (to) eventsWithKeywords = eventsWithKeywords.filter((e) => e.start_date != null && e.start_date <= to)
+
+    eventsWithKeywords.sort((a, b) => {
+      const so = (x: any) => (x.sort_order == null ? Number.MAX_SAFE_INTEGER : x.sort_order)
+      if (so(a) !== so(b)) return so(a) - so(b)
+      const sd = (x: any) => x.start_date ?? '9999'
+      return sd(a) < sd(b) ? -1 : sd(a) > sd(b) ? 1 : 0
+    })
+
+    // Keywords are denormalized on the event doc.
+    eventsWithKeywords.forEach((event: any) => {
+      event.keywords = ((event.keywordNames ?? []) as string[]).join(', ')
+    })
+
     const headers = ['name','slug','host_org','start_date','end_date','start_time','end_time','location','recurrence','website_url','status','sort_order','keywords','is_signature_event']
     const csv = toCSV(eventsWithKeywords, headers)
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
@@ -1282,8 +1241,7 @@ export default function Events({ darkMode = false, sidebarCollapsed = false }: E
 
   const confirmOcrInsert = async () => {
     if (!ocrDraft) return
-    const { data: session } = await supabase.auth.getSession()
-    const uid = session.session?.user.id ?? null
+    const uid = auth.currentUser?.uid ?? null
 
     console.log('OCR Draft before save:', ocrDraft)
 
@@ -1320,8 +1278,9 @@ export default function Events({ darkMode = false, sidebarCollapsed = false }: E
       payload.slug = await ensureUniqueSlug(slugValue)
     }
 
-    const { error } = await supabase.from('events').insert(payload)
-    if (error) { alert(error.message); return }
+    try {
+      await saveDoc(db, 'events', undefined, payload)
+    } catch (e: any) { alert(e?.message || 'Insert failed'); return }
     setOcrOpen(false); setOcrDraft(null); setOcrRawText(''); setOcrImageUrl(null)
     localStorage.removeItem('events-ocr-draft')
     localStorage.removeItem('events-ocr-text')
@@ -1330,7 +1289,7 @@ export default function Events({ darkMode = false, sidebarCollapsed = false }: E
   }
 
   // Helper function to ensure slug is unique
-  const ensureUniqueSlug = async (baseSlug: string, excludeId?: number): Promise<string> => {
+  const ensureUniqueSlug = async (baseSlug: string, excludeId?: string): Promise<string> => {
     if (!baseSlug || !baseSlug.trim()) {
       throw new Error('Base slug cannot be empty')
     }
@@ -1342,25 +1301,13 @@ export default function Events({ darkMode = false, sidebarCollapsed = false }: E
     while (counter <= maxAttempts) {
       // Check if slug exists (excluding current event if updating)
       // Note: We check ALL records (including soft-deleted) because the unique constraint applies to all rows
-      let query = supabase
-        .from('events')
-        .select('id')
-        .eq('slug', candidateSlug)
-      
-      if (excludeId) {
-        query = query.neq('id', excludeId)
-      }
-      
-      const { data, error } = await query.maybeSingle()
-      
-      if (error && error.code !== 'PGRST116') {
-        // PGRST116 is "no rows returned" which is expected, other errors are real problems
-        console.error('Error checking slug uniqueness:', error)
-        throw error
-      }
-      
+      const slugSnap = await getDocs(
+        query(collection(db, 'events'), where('slug', '==', candidateSlug), limit(1))
+      )
+      const clash = slugSnap.docs.find((d) => !(excludeId != null && eventIdsMatch(d.id, excludeId)))
+
       // If no data found, slug is unique
-      if (!data) {
+      if (!clash) {
         console.log(`Found unique slug: ${candidateSlug}`)
         return candidateSlug
       }
@@ -1460,32 +1407,38 @@ export default function Events({ darkMode = false, sidebarCollapsed = false }: E
       console.log('Database update data:', updateData)
       console.log('Updating event with ID:', payload.id)
       
-      const { error } = await supabase.from('events').update(updateData).eq('id', payload.id)
-      if (error) { 
-        console.error('Database update error:', error)
+      try {
+        await updateDoc(doc(db, 'events', String(payload.id)), stripUndefined({
+          ...updateData,
+          updated_at: new Date().toISOString(),
+        }))
+      } catch (e: any) {
+        console.error('Database update error:', e)
         setValidationErrors({
-          _form: `Update error: ${error.message}`
+          _form: `Update error: ${e?.message || 'Update failed'}`
         })
-        return 
+        return
       }
       console.log('Database update successful')
     } else {
       const { id, created_at, updated_at, deleted_at, keywords, ...insertable } = payload
-      const { data, error } = await supabase.from('events').insert(insertable).select().single()
-      if (error) {
+      let newId: string
+      try {
+        newId = await saveDoc(db, 'events', undefined, insertable)
+      } catch (e: any) {
         setValidationErrors({
-          _form: error.message
+          _form: e?.message || 'Insert failed'
         })
         return
       }
-      payload.id = data!.id
+      payload.id = newId
       editingRef.current = { ...payload }
       setEditing({ ...payload })
     }
 
     // Handle keywords through shared validation, including derived price-tier keywords.
     if (payload.id) {
-      const normalizedKeywords = await syncEventKeywords(supabase, String(payload.id), keywordsToSave, payload)
+      const normalizedKeywords = await syncEventKeywords(db, String(payload.id), keywordsToSave, payload)
 
       setExistingKeywords(prev => [...new Set([...prev, ...normalizedKeywords])].sort())
       patchEventInLists(payload.id, { keywords: normalizedKeywords })
@@ -1521,16 +1474,10 @@ export default function Events({ darkMode = false, sidebarCollapsed = false }: E
     if (id == null) return
     if (!confirm('Delete this event? (soft delete)')) return
     try {
-      const { data, error } = await supabase
-        .from('events')
-        .update({ deleted_at: new Date().toISOString() })
-        .eq('id', String(id))
-        .select('id')
-
-      if (error) throw error
-      if (!data?.length) {
-        throw new Error('Delete did not affect any rows. You may not have permission to delete this event.')
-      }
+      await updateDoc(doc(db, 'events', String(id)), {
+        deleted_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      })
 
       removeEventFromLists(id)
       setSelectedIds((prev) => {
@@ -1593,13 +1540,13 @@ export default function Events({ darkMode = false, sidebarCollapsed = false }: E
             // Upload the image first
             const base = (editing.slug || slugify(editing.name)) || crypto.randomUUID()
             const path = `${base}/${Date.now()}-${file.name.replace(/\s+/g, '_')}`
-            const { error } = await supabase.storage.from('event-images').upload(path, file, {
-              cacheControl: '3600',
-              upsert: false,
-              contentType: file.type
-            })
-            if (error) { alert(`Upload failed: ${error.message}`); return }
-            const { data } = supabase.storage.from('event-images').getPublicUrl(path)
+            try {
+              await uploadBytes(ref(storage, `event-images/${path}`), file, {
+                contentType: file.type,
+                cacheControl: 'public, max-age=3600',
+              })
+            } catch (e: any) { alert(`Upload failed: ${e?.message || 'Upload failed'}`); return }
+            const publicUrl = storagePublicUrl(`event-images/${path}`)
             
             // Run OCR on the image to extract text
             console.log('Starting OCR on pasted image...')
@@ -1610,7 +1557,7 @@ export default function Events({ darkMode = false, sidebarCollapsed = false }: E
               
               if (!text) {
                 console.warn('No text extracted from image')
-                setEditing({ ...editing, image_url: data.publicUrl })
+                setEditing({ ...editing, image_url: publicUrl })
                 return
               }
               
@@ -1621,7 +1568,7 @@ export default function Events({ darkMode = false, sidebarCollapsed = false }: E
               // Update the editing state with parsed data and image URL
               // Always update image_url and ocr_text
               const updates: Partial<EventRow> = {
-                image_url: data.publicUrl,
+                image_url: publicUrl,
                 ocr_text: text,
               }
               
@@ -1683,7 +1630,7 @@ export default function Events({ darkMode = false, sidebarCollapsed = false }: E
               console.error('OCR failed:', ocrError)
               alert(`OCR failed: ${ocrError?.message || 'Unknown error'}`)
               // Still set the image URL even if OCR fails
-              setEditing({ ...editing, image_url: data.publicUrl })
+              setEditing({ ...editing, image_url: publicUrl })
             }
             break
           }
@@ -3089,13 +3036,13 @@ export default function Events({ darkMode = false, sidebarCollapsed = false }: E
                           if (file && file.type.startsWith('image/')) {
                             const base = (editing.slug || slugify(editing.name)) || crypto.randomUUID()
                             const path = `${base}/${Date.now()}-${file.name.replace(/\s+/g, '_')}`
-                            const { error } = await supabase.storage.from('event-images').upload(path, file, {
-                              cacheControl: '3600',
-                              upsert: false,
-                              contentType: file.type
-                            })
-                            if (error) { setImagePasteStatus('Upload failed'); alert(`Upload failed: ${error.message}`); return }
-                            const { data } = supabase.storage.from('event-images').getPublicUrl(path)
+                            try {
+                              await uploadBytes(ref(storage, `event-images/${path}`), file, {
+                                contentType: file.type,
+                                cacheControl: 'public, max-age=3600',
+                              })
+                            } catch (e: any) { setImagePasteStatus('Upload failed'); alert(`Upload failed: ${e?.message || 'Upload failed'}`); return }
+                            const publicUrl = storagePublicUrl(`event-images/${path}`)
                             
                             // Run OCR on the image to extract text
                             setImagePasteStatus('Processing OCR…')
@@ -3108,7 +3055,7 @@ export default function Events({ darkMode = false, sidebarCollapsed = false }: E
                               if (!text) {
                                 console.warn('No text extracted from image')
                                 setImagePasteStatus('No text found')
-                                setEditing({ ...editing, image_url: data.publicUrl })
+                                setEditing({ ...editing, image_url: publicUrl })
                                 setTimeout(() => { setImagePasteActive(false); setImagePasteStatus('Paste image here') }, 1500)
                                 return
                               }
@@ -3117,7 +3064,7 @@ export default function Events({ darkMode = false, sidebarCollapsed = false }: E
                               console.log('Parsed event data:', parsed)
                               
                               const updates: Partial<EventRow> = {
-                                image_url: data.publicUrl,
+                                image_url: publicUrl,
                                 ocr_text: text,
                               }
                               
@@ -3164,7 +3111,7 @@ export default function Events({ darkMode = false, sidebarCollapsed = false }: E
                               console.error('OCR failed:', ocrError)
                               setImagePasteStatus('OCR failed')
                               alert(`OCR failed: ${ocrError?.message || 'Unknown error'}`)
-                              setEditing({ ...editing, image_url: data.publicUrl })
+                              setEditing({ ...editing, image_url: publicUrl })
                             }
                             
                             setImagePasteStatus('Uploaded ✓')
@@ -3219,13 +3166,13 @@ export default function Events({ darkMode = false, sidebarCollapsed = false }: E
                         try {
                           const base = (editing.slug || slugify(editing.name)) || crypto.randomUUID()
                           const path = `${base}/${Date.now()}-${file.name.replace(/\s+/g, '_')}`
-                          const { error } = await supabase.storage.from('event-images').upload(path, file, {
-                            cacheControl: '3600',
-                            upsert: false,
-                            contentType: file.type || 'image/*'
-                          })
-                          if (error) { alert(`Upload failed: ${error.message}`); return }
-                          const { data } = supabase.storage.from('event-images').getPublicUrl(path)
+                          try {
+                            await uploadBytes(ref(storage, `event-images/${path}`), file, {
+                              contentType: file.type || 'image/*',
+                              cacheControl: 'public, max-age=3600',
+                            })
+                          } catch (e: any) { alert(`Upload failed: ${e?.message || 'Upload failed'}`); return }
+                          const publicUrl = storagePublicUrl(`event-images/${path}`)
                           
                           // Run OCR on the image to extract text
                           console.log('Starting OCR on uploaded image...')
@@ -3236,7 +3183,7 @@ export default function Events({ darkMode = false, sidebarCollapsed = false }: E
                             
                             if (!text) {
                               console.warn('No text extracted from image')
-                              setEditing({ ...editing, image_url: data.publicUrl })
+                              setEditing({ ...editing, image_url: publicUrl })
                               return
                             }
                             
@@ -3244,7 +3191,7 @@ export default function Events({ darkMode = false, sidebarCollapsed = false }: E
                             console.log('Parsed event data:', parsed)
                             
                             const updates: Partial<EventRow> = {
-                              image_url: data.publicUrl,
+                              image_url: publicUrl,
                               ocr_text: text,
                             }
                             
@@ -3290,7 +3237,7 @@ export default function Events({ darkMode = false, sidebarCollapsed = false }: E
                           } catch (ocrError: any) {
                             console.error('OCR failed:', ocrError)
                             alert(`OCR failed: ${ocrError?.message || 'Unknown error'}`)
-                            setEditing({ ...editing, image_url: data.publicUrl })
+                            setEditing({ ...editing, image_url: publicUrl })
                           }
                         } finally {
                           e.currentTarget.value = ''

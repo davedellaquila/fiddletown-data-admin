@@ -21,6 +21,16 @@
 export type Status = 'draft' | 'published' | 'archived'
 
 /**
+ * Attribution values for Places (locations) records
+ *
+ * - `dave`: Dave's own work — his description, his knowledge
+ * - `source`: drawn from an outside source; `attribution_source` names
+ *   it, but only where the source isn't already the record's
+ *   `website_url` link
+ */
+export type Attribution = 'dave' | 'source'
+
+/**
  * Difficulty levels for routes
  * 
  * - `easy`: Suitable for beginners
@@ -54,13 +64,26 @@ export type CandidatePriority = 'A' | 'B' | 'C' | 'Watch'
  * @property region - Geographic region (e.g., "Napa Valley")
  * @property short_description - Brief description for listings
  * @property website_url - Website URL (normalized with https:// if missing)
+ * @property category - Places category (e.g., "winery", "food", "sight", "marker", "road")
+ * @property address - Street address or road description
+ * @property city - City or locality name
+ * @property latitude - Latitude in decimal degrees
+ * @property longitude - Longitude in decimal degrees
+ * @property long_description - Full description for detail views
+ * @property phone - Phone number
+ * @property photo_url - Primary photo URL
+ * @property photo_credit - Credit line for the primary photo
+ * @property photos - Additional photo URLs
+ * @property distance_miles - Distance in miles where relevant (e.g., road length)
+ * @property attribution - 'dave' (Dave's own) or 'source' (outside source); see Attribution
+ * @property attribution_source - Short source name; only where the source isn't already website_url
  * @property status - Current status (default: 'draft')
  * @property sort_order - Display order (lower numbers appear first)
  * @property created_by - User ID who created the record
  * @property created_at - ISO 8601 timestamp of creation
  * @property updated_at - ISO 8601 timestamp of last update
  * @property deleted_at - ISO 8601 timestamp of soft delete (null if not deleted)
- * 
+ *
  * @see docs/SHARED_LOGIC.md#location-validation
  */
 export interface Location {
@@ -70,6 +93,19 @@ export interface Location {
   region: string | null
   short_description: string | null
   website_url: string | null
+  category: string | null
+  address: string | null
+  city: string | null
+  latitude: number | null
+  longitude: number | null
+  long_description: string | null
+  phone: string | null
+  photo_url: string | null
+  photo_credit: string | null
+  photos: string[] | null
+  distance_miles: number | null
+  attribution: Attribution | null
+  attribution_source: string | null
   status: Status
   sort_order: number | null
   created_by: string | null
@@ -108,7 +144,7 @@ export interface Location {
  * @see docs/SHARED_LOGIC.md#event-validation
  */
 export interface EventRow {
-  id?: number
+  id?: string
   name: string
   slug?: string | null
   description?: string | null

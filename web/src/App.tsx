@@ -9,7 +9,7 @@
  * 
  * The app supports two modes:
  * - Development mode: App shell loads without login; optional dev auto sign-in (VITE_DEV_AUTH_*) skips magic link for Candidates
- * - Production mode: Requires Supabase authentication via magic link
+ * - Production mode: Requires Firebase authentication via magic link (email link)
  * 
  * @module App
  */
@@ -18,19 +18,20 @@ import type {
   KeyboardEvent as ReactKeyboardEvent,
   PointerEvent as ReactPointerEvent
 } from 'react'
-import { refreshSupabaseSession, useSupabaseSession } from './hooks/useSupabaseSession'
+import { refreshFirebaseSession, useFirebaseSession } from './hooks/useFirebaseSession'
 import { IS_DEVELOPMENT_MODE } from './lib/devMode'
 import {
-  completeEmailCodeSignIn,
   completeMagicLinkSignIn,
   getMagicLinkCooldownSeconds,
   isMagicLinkRateLimitMessage,
   sendMagicLinkEmail,
-} from './lib/magicLinkAuth'
-import { supabase } from './lib/supabaseClient'
+} from './lib/firebaseAuth'
+import { auth } from './lib/firebaseClient'
+import { signOut } from 'firebase/auth'
 import Events from './features/Events'
 import EventCandidates from './features/EventCandidates'
 import Locations from './features/Locations'
+import Places from './features/Places'
 import Routes from './features/Routes'
 import OCRTest from './features/OCRTest'
 
@@ -38,7 +39,7 @@ import OCRTest from './features/OCRTest'
  * Available view types for navigation
  * Each view corresponds to a different admin module
  */
-type View = 'locations' | 'events' | 'candidates' | 'routes' | 'ocr-test'
+type View = 'locations' | 'places' | 'events' | 'candidates' | 'routes' | 'ocr-test'
 
 /**
  * Main App component
@@ -50,16 +51,14 @@ type View = 'locations' | 'events' | 'candidates' | 'routes' | 'ocr-test'
 export default function App() {
   console.log('App component rendering...')
   
-  const { session, loading: authLoading, isAuthenticated, authError } = useSupabaseSession()
+  const { session, loading: authLoading, isAuthenticated, authError } = useFirebaseSession()
   const canAccessApp = IS_DEVELOPMENT_MODE || isAuthenticated
   
   // Magic link email form state
   const [email, setEmail] = useState('')
   const [pastedLink, setPastedLink] = useState('')
-  const [emailCode, setEmailCode] = useState('')
   const [sending, setSending] = useState(false)
   const [verifying, setVerifying] = useState(false)
-  const [verifyingCode, setVerifyingCode] = useState(false)
   const [sent, setSent] = useState<null | { to: string }>(null)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [justSent, setJustSent] = useState<boolean>(false) // Visual feedback for sent state
@@ -134,6 +133,7 @@ export default function App() {
    * - ⌘/Ctrl + 3: Navigate to Routes
    * - ⌘/Ctrl + 4: Navigate to OCR Test
    * - ⌘/Ctrl + 5: Navigate to Candidates
+   * - ⌘/Ctrl + 6: Navigate to Places
    * - ⌘/Ctrl + B: Toggle sidebar
    * 
    * These shortcuts work globally when the app is focused
@@ -147,6 +147,7 @@ export default function App() {
       if (e.key === '3') { e.preventDefault(); setView('routes') }
       if (e.key === '4') { e.preventDefault(); setView('ocr-test') }
       if (e.key === '5') { e.preventDefault(); setView('candidates') }
+      if (e.key === '6') { e.preventDefault(); setView('places') }
       if (e.key === 'b' || e.key === 'B') {
         const target = e.target as HTMLElement
         if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable) return
@@ -319,7 +320,7 @@ export default function App() {
 
     try {
       setVerifying(true)
-      const result = await completeMagicLinkSignIn(pastedLink)
+      const result = await completeMagicLinkSignIn(pastedLink, email)
       if (result.ok === false) {
         setErrorMsg(result.message)
         return
@@ -348,10 +349,6 @@ export default function App() {
         pastedLinkRef.current?.focus()
         return
       }
-      if (/^[A-Za-z0-9_-]{4,12}$/.test(trimmed)) {
-        setEmailCode(trimmed)
-        return
-      }
       setPastedLink(trimmed)
       window.requestAnimationFrame(resizePastedLinkField)
       pastedLinkRef.current?.focus()
@@ -360,27 +357,6 @@ export default function App() {
       pastedLinkRef.current?.focus()
     }
   }
-
-  const verifyEmailCode = async (e: React.FormEvent) => {
-    e.preventDefault()
-    setErrorMsg(null)
-    setSignedInWithPastedLink(false)
-
-    try {
-      setVerifyingCode(true)
-      const result = await completeEmailCodeSignIn(email, emailCode, refreshSupabaseSession)
-      if (result.ok === false) {
-        setErrorMsg(result.message)
-        return
-      }
-      setSignedInWithPastedLink(true)
-      setEmailCode('')
-    } finally {
-      setVerifyingCode(false)
-    }
-  }
-
-  
 
   if (authLoading) {
     return (
@@ -585,56 +561,6 @@ export default function App() {
 
         <div style={{ margin: '18px 0', display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
           <div style={{ height: 1, flex: 1, background: darkMode ? '#374151' : '#d1d5db' }} />
-          <span style={{ fontSize: 12, color: darkMode ? '#9ca3af' : '#6b7280', whiteSpace: 'nowrap' }}>or use code</span>
-          <div style={{ height: 1, flex: 1, background: darkMode ? '#374151' : '#d1d5db' }} />
-        </div>
-
-        <form onSubmit={verifyEmailCode} style={{ display: 'flex', flexDirection: 'column', gap: 12, marginBottom: 18 }}>
-          <input
-            inputMode="numeric"
-            autoComplete="one-time-code"
-            placeholder="Code from email"
-            value={emailCode}
-            onChange={(e) => setEmailCode(e.target.value)}
-            aria-label="Email sign-in code"
-            style={{
-              width: '100%',
-              padding: '12px',
-              border: `1px solid ${darkMode ? '#374151' : '#d1d5db'}`,
-              borderRadius: '8px',
-              background: darkMode ? '#374151' : '#ffffff',
-              color: darkMode ? '#f9fafb' : '#1f2937',
-              fontSize: '16px',
-              textAlign: 'center',
-              letterSpacing: '0.08em'
-            }}
-          />
-          <button
-            className="btn"
-            type="submit"
-            disabled={!emailCode.trim() || verifyingCode}
-            style={{
-              width: '100%',
-              background: darkMode ? '#111827' : '#ffffff',
-              border: `1px solid ${darkMode ? '#4b5563' : '#d1d5db'}`,
-              color: darkMode ? '#f9fafb' : '#1f2937',
-              padding: '12px 24px',
-              borderRadius: '8px',
-              fontSize: '14px',
-              fontWeight: '500',
-              cursor: !emailCode.trim() || verifyingCode ? 'not-allowed' : 'pointer',
-              opacity: !emailCode.trim() || verifyingCode ? 0.65 : 1,
-            }}
-          >
-            {verifyingCode ? 'Signing in…' : 'Sign in with code'}
-          </button>
-          <div style={{ fontSize: 12, color: darkMode ? '#9ca3af' : '#6b7280', lineHeight: 1.45 }}>
-            If your email shows a short code, enter it here. This avoids iPhone link-preview issues.
-          </div>
-        </form>
-
-        <div style={{ margin: '18px 0', display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
-          <div style={{ height: 1, flex: 1, background: darkMode ? '#374151' : '#d1d5db' }} />
           <span style={{ fontSize: 12, color: darkMode ? '#9ca3af' : '#6b7280', whiteSpace: 'nowrap' }}>or send a new link</span>
           <div style={{ height: 1, flex: 1, background: darkMode ? '#374151' : '#d1d5db' }} />
         </div>
@@ -719,7 +645,7 @@ export default function App() {
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: sidebarCollapsed ? 'center' : 'space-between', marginBottom: '12px', flexWrap: 'wrap', gap: '8px' }}>
             {!sidebarCollapsed && (
               <strong style={{ color: darkMode ? '#f9fafb' : '#1f2937', fontSize: '14px', wordBreak: 'break-word' }}>
-                {session?.user?.email ?? (IS_DEVELOPMENT_MODE ? 'Dev (not signed in)' : '')}
+                {session?.email ?? (IS_DEVELOPMENT_MODE ? 'Dev (not signed in)' : '')}
               </strong>
             )}
             <div style={{
@@ -798,7 +724,7 @@ export default function App() {
                 if (IS_DEVELOPMENT_MODE && !isAuthenticated) {
                   window.location.reload()
                 } else {
-                  supabase.auth.signOut()
+                  signOut(auth)
                 }
               }} 
               style={{ 
@@ -835,6 +761,28 @@ export default function App() {
           >
             <span>📍</span>
             {!sidebarCollapsed && <span>Locations</span>}
+          </button>
+          <button
+            className={`btn sidebar-nav-btn ${view === 'places' ? 'active' : ''}`}
+            onClick={() => setView('places')}
+            title="Go to Places (⌘6 / Ctrl6)"
+            style={{
+              background: view === 'places' ? (darkMode ? '#3b82f6' : '#3b82f6') : (darkMode ? '#374151' : '#ffffff'),
+              border: `1px solid ${view === 'places' ? '#3b82f6' : (darkMode ? '#4b5563' : '#d1d5db')}`,
+              color: view === 'places' ? 'white' : (darkMode ? '#f9fafb' : '#374151'),
+              textAlign: sidebarCollapsed ? 'center' : 'left',
+              padding: sidebarCollapsed ? '12px' : '12px 16px',
+              borderRadius: '8px',
+              marginBottom: '8px',
+              width: sidebarCollapsed ? '44px' : '100%',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: sidebarCollapsed ? 'center' : 'flex-start',
+              gap: sidebarCollapsed ? '0' : '8px'
+            }}
+          >
+            <span>🗺️</span>
+            {!sidebarCollapsed && <span>Places</span>}
           </button>
           <button 
             className={`btn sidebar-nav-btn ${view === 'events' ? 'active' : ''}`}
@@ -975,6 +923,7 @@ export default function App() {
           style={{ display: 'none' }}
         />
         {view === 'locations' && <Locations darkMode={darkMode} sidebarCollapsed={sidebarCollapsed} />}
+        {view === 'places' && <Places darkMode={darkMode} sidebarCollapsed={sidebarCollapsed} />}
         {view === 'events' && <Events darkMode={darkMode} sidebarCollapsed={sidebarCollapsed} />}
         {view === 'candidates' && <EventCandidates darkMode={darkMode} sidebarCollapsed={sidebarCollapsed} />}
         {view === 'routes' && <Routes darkMode={darkMode} sidebarCollapsed={sidebarCollapsed} />}

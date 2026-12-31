@@ -3,10 +3,10 @@
  * @see docs/features/event-candidate-review.md
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { useSupabaseSession } from '../hooks/useSupabaseSession'
+import { useFirebaseSession } from '../hooks/useFirebaseSession'
 import { getDevAuthError, isDevPasswordAuthConfigured } from '../lib/devAuth'
 import { IS_DEVELOPMENT_MODE } from '../lib/devMode'
-import { supabase } from '../lib/supabaseClient'
+import { db, functions } from '../lib/firebaseClient'
 import DevSignInPrompt from '../shared/components/DevSignInPrompt'
 import CandidateDetailPanel from './CandidateDetailPanel'
 import type { EventCandidate, EventCandidateStatus } from '../../shared/types/models'
@@ -69,7 +69,7 @@ function toPayload(draft: EventCandidate): CandidateUpdatePayload {
 }
 
 export default function EventCandidates({ darkMode }: EventCandidatesProps) {
-  const { isAuthenticated, loading: authLoading } = useSupabaseSession()
+  const { isAuthenticated, loading: authLoading } = useFirebaseSession()
   const devPasswordAuth = isDevPasswordAuthConfigured()
   const needsDevSignIn = IS_DEVELOPMENT_MODE && !authLoading && !isAuthenticated && !devPasswordAuth
   const devAuthFailed = IS_DEVELOPMENT_MODE && !authLoading && !isAuthenticated && devPasswordAuth
@@ -119,8 +119,8 @@ export default function EventCandidates({ darkMode }: EventCandidatesProps) {
     try {
       const statuses = TAB_STATUSES[tab]
       const [candidates, sourceRows] = await Promise.all([
-        fetchEventCandidates(supabase, statuses),
-        fetchEventSources(supabase),
+        fetchEventCandidates(db, statuses),
+        fetchEventSources(db),
       ])
       setRows(sortCandidates(candidates))
       setSources(sourceRows.map((s: { id: string; name: string }) => ({ id: s.id, name: s.name })))
@@ -136,7 +136,7 @@ export default function EventCandidates({ darkMode }: EventCandidatesProps) {
 
   useEffect(() => {
     if (IS_DEVELOPMENT_MODE && !isAuthenticated) return
-    fetchAllKeywordNames(supabase)
+    fetchAllKeywordNames(db)
       .then(setExistingKeywords)
       .catch(() => setExistingKeywords([]))
   }, [isAuthenticated])
@@ -210,17 +210,19 @@ export default function EventCandidates({ darkMode }: EventCandidatesProps) {
 
   const persistDraft = async () => {
     if (!draft) throw new Error('No candidate selected')
-    return updateEventCandidate(supabase, draft.id, toPayload(draft))
+    return updateEventCandidate(db, draft.id, toPayload(draft))
   }
 
   const handleSave = async () => {
     if (!draft) return
     setBusy(true)
     try {
-      const updated = await updateEventCandidate(supabase, draft.id, toPayload(draft))
+      const payload = toPayload(draft)
+      await updateEventCandidate(db, draft.id, payload)
+      const merged = { ...draft, ...payload }
       pushToast('Candidate saved.')
-      setRows((prev) => sortCandidates(prev.map((r) => (r.id === updated.id ? updated : r))))
-      setDraft(updated)
+      setRows((prev) => sortCandidates(prev.map((r) => (r.id === draft.id ? merged : r))))
+      setDraft(merged)
     } catch (e: unknown) {
       pushToast(e instanceof Error ? e.message : 'Save failed', 'err')
     } finally {
@@ -232,8 +234,8 @@ export default function EventCandidates({ darkMode }: EventCandidatesProps) {
     if (!draft) return
     setBusy(true)
     try {
-      const updated = await rejectEventCandidate(supabase, draft.id, draft.review_notes ?? null)
-      const ok = await verifyCandidateStatus(supabase, draft.id, 'rejected')
+      const updated = await rejectEventCandidate(db, draft.id, draft.review_notes ?? null)
+      const ok = await verifyCandidateStatus(db, draft.id, 'rejected')
       if (!ok) throw new Error('Reject verification failed')
       pushToast('Candidate rejected.')
       setShowReject(false)
@@ -252,11 +254,11 @@ export default function EventCandidates({ darkMode }: EventCandidatesProps) {
     setBusy(true)
     try {
       await persistDraft()
-      const eventId = await approveEventCandidateAsDraft(supabase, draft.id)
-      await syncEventKeywords(supabase, eventId, draftKeywords, draft)
-      const event = await fetchEventById(supabase, eventId)
+      const eventId = await approveEventCandidateAsDraft(functions, draft.id)
+      await syncEventKeywords(db, eventId, draftKeywords, draft)
+      const event = await fetchEventById(db, eventId)
       if (!event || event.status !== 'draft') throw new Error('Approve verification failed')
-      const ok = await verifyCandidateStatus(supabase, draft.id, 'approved')
+      const ok = await verifyCandidateStatus(db, draft.id, 'approved')
       if (!ok) throw new Error('Candidate status verification failed')
       pushToast(`Draft event created${event.slug ? ` (${event.slug})` : ''}.`)
       setShowApproveConfirm(false)
@@ -276,10 +278,10 @@ export default function EventCandidates({ darkMode }: EventCandidatesProps) {
     try {
       await persistDraft()
       const keywordsToPublish = applyDerivedPriceKeyword(draftKeywords, draft)
-      const eventId = await approveEventCandidateAndPublish(supabase, draft.id, keywordsToPublish)
-      const event = await fetchEventById(supabase, eventId)
+      const eventId = await approveEventCandidateAndPublish(functions, draft.id, keywordsToPublish)
+      const event = await fetchEventById(db, eventId)
       if (!event || event.status !== 'published') throw new Error('Publish verification failed')
-      const ok = await verifyCandidateStatus(supabase, draft.id, 'published')
+      const ok = await verifyCandidateStatus(db, draft.id, 'published')
       if (!ok) throw new Error('Candidate status verification failed')
       pushToast(`Event published${event.slug ? ` (${event.slug})` : ''}.`)
       setShowPublishConfirm(false)
