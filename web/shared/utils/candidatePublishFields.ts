@@ -6,6 +6,7 @@ export type PublishFieldKey =
   | 'location'
   | 'short_description'
   | 'website_url'
+  | 'image_url'
 
 const FIELD_LABELS: Record<PublishFieldKey, string> = {
   title: 'Title',
@@ -13,6 +14,7 @@ const FIELD_LABELS: Record<PublishFieldKey, string> = {
   location: 'Location',
   short_description: 'Short description',
   website_url: 'Website or source URL',
+  image_url: 'Image',
 }
 
 /**
@@ -27,6 +29,7 @@ export function getMissingPublishFields(candidate: Partial<EventCandidate>): Pub
   if (!candidate.short_description?.trim()) missing.push('short_description')
   const hasUrl = Boolean(candidate.website_url?.trim() || candidate.source_url?.trim())
   if (!hasUrl) missing.push('website_url')
+  if (!candidate.image_url?.trim()) missing.push('image_url')
   return missing
 }
 
