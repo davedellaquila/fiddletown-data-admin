@@ -2,7 +2,7 @@
  * Event candidate triage — queue + detail panel (M1).
  * @see docs/features/event-candidate-review.md
  */
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useFirebaseSession } from '../hooks/useFirebaseSession'
 import { getDevAuthError, isDevPasswordAuthConfigured } from '../lib/devAuth'
 import { IS_DEVELOPMENT_MODE } from '../lib/devMode'
@@ -198,6 +198,39 @@ export default function EventCandidates({ darkMode }: EventCandidatesProps) {
 
   const selected = filtered.find((r) => r.id === selectedId) ?? null
 
+  // Auto-advance (Dave's shortcuts build, 2027-01-01): a completed action
+  // (approve / publish / reject) snapshots the displayed order; once the
+  // queue reloads, selection moves to the next surviving candidate (or the
+  // previous one at the end of the list) instead of closing the panel.
+  const pendingAdvanceRef = useRef<{ actedId: string; order: string[] } | null>(null)
+
+  useEffect(() => {
+    const pending = pendingAdvanceRef.current
+    if (!pending) return
+    pendingAdvanceRef.current = null
+    const alive = new Set(displayed.map((r) => r.id))
+    const idx = pending.order.indexOf(pending.actedId)
+    let next: string | null = null
+    for (let i = idx + 1; i < pending.order.length; i++) {
+      if (alive.has(pending.order[i])) { next = pending.order[i]; break }
+    }
+    if (!next) {
+      for (let i = idx - 1; i >= 0; i--) {
+        if (alive.has(pending.order[i])) { next = pending.order[i]; break }
+      }
+    }
+    setSelectedId(next)
+    setMobileDetail(!!next)
+  }, [displayed])
+
+  // Keep the selected row visible when moving by keyboard.
+  useEffect(() => {
+    if (!selectedId) return
+    document
+      .querySelector(`[data-row-id="${selectedId}"]`)
+      ?.scrollIntoView({ block: 'nearest' })
+  }, [selectedId])
+
   const suggestedKeywordsById = useMemo(
     () => suggestKeywordsForCandidates(rows, existingKeywords),
     [rows, existingKeywords]
@@ -270,6 +303,7 @@ export default function EventCandidates({ darkMode }: EventCandidatesProps) {
 
   const handleRejectConfirm = async () => {
     if (!draft) return
+    pendingAdvanceRef.current = { actedId: draft.id, order: displayed.map((r) => r.id) }
     setBusy(true)
     try {
       const updated = await rejectEventCandidate(db, draft.id, draft.review_notes ?? null)
@@ -277,10 +311,9 @@ export default function EventCandidates({ darkMode }: EventCandidatesProps) {
       if (!ok) throw new Error('Reject verification failed')
       pushToast('Candidate rejected.')
       setShowReject(false)
-      setSelectedId(null)
-      setMobileDetail(false)
       await load()
     } catch (e: unknown) {
+      pendingAdvanceRef.current = null
       pushToast(e instanceof Error ? e.message : 'Reject failed', 'err')
     } finally {
       setBusy(false)
@@ -289,6 +322,7 @@ export default function EventCandidates({ darkMode }: EventCandidatesProps) {
 
   const handleApproveConfirm = async () => {
     if (!draft) return
+    pendingAdvanceRef.current = { actedId: draft.id, order: displayed.map((r) => r.id) }
     setBusy(true)
     try {
       await persistDraft()
@@ -300,10 +334,9 @@ export default function EventCandidates({ darkMode }: EventCandidatesProps) {
       if (!ok) throw new Error('Candidate status verification failed')
       pushToast(`Draft event created${event.slug ? ` (${event.slug})` : ''}.`)
       setShowApproveConfirm(false)
-      setSelectedId(null)
-      setMobileDetail(false)
       await load()
     } catch (e: unknown) {
+      pendingAdvanceRef.current = null
       pushToast(e instanceof Error ? e.message : 'Approve failed', 'err')
     } finally {
       setBusy(false)
@@ -312,6 +345,7 @@ export default function EventCandidates({ darkMode }: EventCandidatesProps) {
 
   const handlePublishConfirm = async () => {
     if (!draft || !canPublish) return
+    pendingAdvanceRef.current = { actedId: draft.id, order: displayed.map((r) => r.id) }
     setBusy(true)
     try {
       await persistDraft()
@@ -323,15 +357,80 @@ export default function EventCandidates({ darkMode }: EventCandidatesProps) {
       if (!ok) throw new Error('Candidate status verification failed')
       pushToast(`Event published${event.slug ? ` (${event.slug})` : ''}.`)
       setShowPublishConfirm(false)
-      setSelectedId(null)
-      setMobileDetail(false)
       await load()
     } catch (e: unknown) {
+      pendingAdvanceRef.current = null
       pushToast(e instanceof Error ? e.message : 'Publish failed', 'err')
     } finally {
       setBusy(false)
     }
   }
+
+  // Review keyboard shortcuts (Dave's build, 2027-01-01):
+  //   A approve as draft · P approve & publish · X reject
+  //   ↑/↓ or J/K move between candidates · Enter confirms · Esc cancels
+  // The confirmation step is unchanged: A/P/X open the same dialogs the
+  // buttons open (slug preview included); Enter confirms inside them.
+  // Shortcuts never fire while typing in a field, with a modifier held,
+  // or while an action is running. The mouse path is untouched.
+  useEffect(() => {
+    if (IS_DEVELOPMENT_MODE && !isAuthenticated) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (busy) return
+      const target = e.target as HTMLElement | null
+      const typing =
+        !!target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+
+      // A confirmation is open: Enter confirms, Esc cancels. While the
+      // reject confirm is showing, Enter inside the notes field still
+      // belongs to the notes.
+      if (showPublishConfirm || showApproveConfirm || showReject) {
+        if (e.key === 'Escape') {
+          e.preventDefault()
+          setShowPublishConfirm(false)
+          setShowApproveConfirm(false)
+          setShowReject(false)
+          return
+        }
+        if (e.key === 'Enter' && !(showReject && typing)) {
+          e.preventDefault()
+          if (showPublishConfirm) void handlePublishConfirm()
+          else if (showApproveConfirm) void handleApproveConfirm()
+          else void handleRejectConfirm()
+        }
+        return
+      }
+
+      if (typing || e.metaKey || e.ctrlKey || e.altKey) return
+
+      const key = e.key.toLowerCase()
+      const move = (delta: number) => {
+        if (displayed.length === 0) return
+        e.preventDefault()
+        const idx = displayed.findIndex((r) => r.id === selectedId)
+        const nextIdx =
+          idx === -1
+            ? delta > 0
+              ? 0
+              : displayed.length - 1
+            : Math.min(displayed.length - 1, Math.max(0, idx + delta))
+        selectRow(displayed[nextIdx].id)
+      }
+
+      if (e.key === 'ArrowDown' || key === 'j') move(1)
+      else if (e.key === 'ArrowUp' || key === 'k') move(-1)
+      else if (!selected) return
+      else if (key === 'a') { e.preventDefault(); setShowApproveConfirm(true) }
+      else if (key === 'p') { if (canPublish) { e.preventDefault(); setShowPublishConfirm(true) } }
+      else if (key === 'x') { e.preventDefault(); setShowReject(true) }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  })
 
   const showQueue = !isMobile || !mobileDetail
   const showPanel = !isMobile || mobileDetail
@@ -409,6 +508,9 @@ export default function EventCandidates({ darkMode }: EventCandidatesProps) {
             </button>
           ))}
         </div>
+        <p className="candidate-shortcut-hint" style={{ margin: '0 0 10px', fontSize: 12.5, color: muted }}>
+          Shortcuts: <strong>A</strong> approve as draft · <strong>P</strong> approve &amp; publish · <strong>X</strong> reject · <strong>↑ ↓</strong> or <strong>J K</strong> move · <strong>Enter</strong> confirms · <strong>Esc</strong> cancels — they pause while you type.
+        </p>
         <div className="responsive-filters candidate-filters" style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
           <input
             className="input candidate-search"
@@ -449,7 +551,7 @@ export default function EventCandidates({ darkMode }: EventCandidatesProps) {
                   const suggestedCount = suggestedKeywordsById.get(row.id)?.length ?? 0
                   const tierInfo = tab === 'actionable' ? tierById?.get(row.id) : undefined
                   return (
-                    <li key={row.id}>
+                    <li key={row.id} data-row-id={row.id}>
                       <button
                         className="candidate-row"
                         type="button"

@@ -269,14 +269,14 @@ export default function CandidateDetailPanel({
         {!showReject ? (
           <>
             <button type="button" className="btn" onClick={onSave} disabled={busy} style={mobileHalfAction}>Save</button>
-            <button type="button" className="btn" onClick={onRejectClick} disabled={busy} style={{ ...mobileHalfAction, borderColor: '#dc2626', color: '#dc2626' }}>Reject</button>
-            <button type="button" className="btn" onClick={onApproveClick} disabled={busy} style={{ ...mobileFullAction, marginLeft: isMobile ? 0 : 'auto', background: '#2563eb', color: '#fff', borderColor: '#2563eb' }}>Approve as Draft</button>
+            <button type="button" className="btn" onClick={onRejectClick} disabled={busy} title="Reject (X)" style={{ ...mobileHalfAction, borderColor: '#dc2626', color: '#dc2626' }}>Reject</button>
+            <button type="button" className="btn" onClick={onApproveClick} disabled={busy} title="Approve as Draft (A)" style={{ ...mobileFullAction, marginLeft: isMobile ? 0 : 'auto', background: '#2563eb', color: '#fff', borderColor: '#2563eb' }}>Approve as Draft</button>
             <button
               type="button"
               className="btn"
               onClick={onPublishClick}
               disabled={busy || !canPublish}
-              title={canPublish ? 'Create a published event on the public site' : 'Fill all required publish fields first'}
+              title={canPublish ? 'Create a published event on the public site (P)' : 'Fill all required publish fields first'}
               style={{ ...mobileFullAction, background: canPublish ? '#16a34a' : undefined, color: canPublish ? '#fff' : undefined, borderColor: canPublish ? '#16a34a' : undefined }}
             >
               Approve & Publish
@@ -285,8 +285,8 @@ export default function CandidateDetailPanel({
         ) : (
           <>
             <p style={{ width: '100%', margin: 0, fontSize: 14 }}>Reject this candidate? Notes are optional.</p>
-            <button type="button" className="btn" onClick={onRejectCancel} disabled={busy} style={mobileHalfAction}>Cancel</button>
-            <button type="button" className="btn" onClick={onRejectConfirm} disabled={busy} style={{ ...mobileHalfAction, background: '#dc2626', color: '#fff', borderColor: '#dc2626' }}>Reject candidate</button>
+            <button type="button" className="btn" onClick={onRejectCancel} disabled={busy} title="Cancel (Esc)" style={mobileHalfAction}>Cancel</button>
+            <button type="button" className="btn" onClick={onRejectConfirm} disabled={busy} title="Reject candidate (Enter)" style={{ ...mobileHalfAction, background: '#dc2626', color: '#fff', borderColor: '#dc2626' }}>Reject candidate</button>
           </>
         )}
       </div>
@@ -303,8 +303,8 @@ export default function CandidateDetailPanel({
         )}
         {linkUrl && <p style={{ fontSize: 13 }}>Link: <a href={linkUrl} target="_blank" rel="noopener noreferrer">{linkUrl}</a></p>}
         <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 16 }}>
-          <button type="button" className="btn" onClick={onPublishCancel} disabled={busy}>Cancel</button>
-          <button type="button" className="btn" onClick={onPublishConfirm} disabled={busy} style={{ background: '#16a34a', color: '#fff', borderColor: '#16a34a' }}>Publish event</button>
+          <button type="button" className="btn" onClick={onPublishCancel} disabled={busy} title="Cancel (Esc)">Cancel</button>
+          <button type="button" className="btn" onClick={onPublishConfirm} disabled={busy} title="Publish event (Enter)" style={{ background: '#16a34a', color: '#fff', borderColor: '#16a34a' }}>Publish event</button>
         </div>
       </ModalDialog>
 
@@ -318,8 +318,8 @@ export default function CandidateDetailPanel({
         )}
         {linkUrl && <p style={{ fontSize: 13 }}>Link: <a href={linkUrl} target="_blank" rel="noopener noreferrer">{linkUrl}</a></p>}
         <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 16 }}>
-          <button type="button" className="btn" onClick={onApproveCancel} disabled={busy}>Cancel</button>
-          <button type="button" className="btn" onClick={onApproveConfirm} disabled={busy} style={{ background: '#2563eb', color: '#fff', borderColor: '#2563eb' }}>Create draft event</button>
+          <button type="button" className="btn" onClick={onApproveCancel} disabled={busy} title="Cancel (Esc)">Cancel</button>
+          <button type="button" className="btn" onClick={onApproveConfirm} disabled={busy} title="Create draft event (Enter)" style={{ background: '#2563eb', color: '#fff', borderColor: '#2563eb' }}>Create draft event</button>
         </div>
       </ModalDialog>
     </div>
