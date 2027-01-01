@@ -28,6 +28,7 @@ import {
 } from './lib/firebaseAuth'
 import { auth } from './lib/firebaseClient'
 import { signOut } from 'firebase/auth'
+import UpdateBanner, { BUILD_STAMP } from './features/UpdateBanner'
 import Events from './features/Events'
 import EventCandidates from './features/EventCandidates'
 import Locations from './features/Locations'
@@ -376,6 +377,7 @@ export default function App() {
         padding: 'max(12px, env(safe-area-inset-top)) 0 calc(120px + env(safe-area-inset-bottom))',
         background: darkMode ? '#0b1020' : '#0b1020'
       }}>
+        <UpdateBanner />
         {/* Modern layered gradient background */}
         <div aria-hidden="true" style={{
           position: 'fixed', inset: 0, zIndex: 0,
@@ -621,13 +623,14 @@ export default function App() {
   }
 
   return (
-    <div style={{ 
+    <div style={{
       display: 'flex',
       height: '100vh',
       background: darkMode ? '#111827' : '#ffffff',
       color: darkMode ? '#f9fafb' : '#1f2937'
     }}>
-      <aside className="sidebar app-sidebar" style={{ 
+      <UpdateBanner />
+      <aside className="sidebar app-sidebar" style={{
         position: 'fixed',
         top: 0,
         left: 0,
@@ -737,6 +740,11 @@ export default function App() {
             >
               {IS_DEVELOPMENT_MODE && !isAuthenticated ? 'Reload (Dev)' : 'Sign out'}
             </button>
+          )}
+          {!sidebarCollapsed && (
+            <div style={{ marginTop: 10, fontSize: 11, color: darkMode ? '#9ca3af' : '#6b7280' }}>
+              Build {BUILD_STAMP}
+            </div>
           )}
         </div>
         <nav className="stack" style={{ flexDirection: 'column', alignItems: sidebarCollapsed ? 'center' : 'stretch' }}>

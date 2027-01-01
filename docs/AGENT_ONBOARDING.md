@@ -62,6 +62,14 @@ Deploy sequence (from the PM's Firebase-authed machine — never the agent VM): 
 
 ---
 
+## Version detection (the admin's self-update check)
+
+Added 2027-01-01 at Dave's request — the fleet's database pages have always done this; the admin lacked it, which is why that morning's redeploy looked broken from a cached tab (hosting serves the JS assets with `max-age=3600`).
+
+- `web/vite.config.ts` stamps every build with a UTC stamp (`YYYYMMDDHHmm`), baked into the bundle as `__BUILD_STAMP__` and into the served HTML as `<meta name="build-stamp">`.
+- `web/src/features/UpdateBanner.tsx` fetches the page's own URL with `cache: 'no-store'` — on mount, on window focus, when the tab becomes visible, and every 5 minutes — and compares the served stamp with the running one. A newer served stamp shows a bottom pill: **"A new version is available" + a Reload button** (plus a dismiss ✕ for that build). It **never reloads on its own** — Dave may be mid-edit; the banner waits. A per-session guard (`sessionStorage` `ssaAdmin.reloadedFor`) keeps CDN lag from nagging after a reload.
+- The running build's stamp shows quietly in the sidebar, under the Sign out button ("Build 202701011430"), so "which build am I on?" is always answerable at a glance.
+
 ## Session end (if you changed anything)
 
 1. Add a **Team Log** row: `Date | Role | Topic | Message | Action needed`
