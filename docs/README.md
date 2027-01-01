@@ -84,6 +84,7 @@ See [future-enhancements/README.md](./future-enhancements/README.md) for registr
 | Doc | Purpose |
 |-----|---------|
 | [EVENTS_PUBLISHING.md](./EVENTS_PUBLISHING.md) | Public events widget — Squarespace loader, GitHub Pages, Supabase |
+| [events-and-places.md](./events-and-places.md) | Canonical: how events and places connect — no stored link, the Places matcher, queue sort tiers, unmatched-venue report |
 | [handoffs/sports-car-events-publishing-handoff-2026-06-15.md](./handoffs/sports-car-events-publishing-handoff-2026-06-15.md) | Imported publishing handoff from the Sports Car Adventures curation workspace |
 | [SUPABASE_CONFIG.md](./SUPABASE_CONFIG.md) | Supabase setup |
 | [DEVELOPMENT_AUTH.md](./DEVELOPMENT_AUTH.md) | Dev auth bypass |
