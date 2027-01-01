@@ -28,8 +28,8 @@ Each Places detail page runs a client-side matcher (`applyEvents`) against the *
 
 **Eligibility (dates):**
 
-- An event is eligible only when its `start_date` is **today or later** in the reader's local time. Past events never show on a place page.
-- A multi-day event drops off once its **start date** passes, even if it is still running. (The events app treats multi-day events differently — see §4.)
+- The matcher receives the whole feed — there is no upcoming-only pre-filter. Each match is classed by its `start_date` against the reader's local today: **today or later is upcoming; earlier is past.**
+- A multi-day event crosses to the past side once its **start date** passes, even if it is still running. (The events app treats multi-day events differently — see §4.)
 
 **Match rules.** Strings are normalized first: lowercase, `&` → "and", every run of non-alphanumeric characters → one space, trimmed. An event belongs to the place when any of these holds:
 
@@ -43,7 +43,7 @@ There is no bare substring matching beyond these rules.
 
 A place record may also carry **aliases** — other names the venue is actually billed as in event listings (for example, "Kennedy Gold Mine" for the Kennedy Mine record). Aliases are tested under rules 1–4 by the same code path as the place name itself; the town-name rule (5) applies to the place name only. Seeded aliases at launch: Kennedy Mine ← "Kennedy Gold Mine"; Acorn Ridge Casino — Stonecreek Kitchen ← "Acorn Ridge Casino"; Chew Kee Store ← "Chew Kee Museum"; D'Agostini Family Wines ← "D'Agostini Wines"; Iron Hub Winery ← "Iron Hub"; The Lube Room Saloon ← "Lube Room Saloon"; Rancho Victoria Vineyard ← "Rancho Victoria"; Volcano Union Inn + Pub ← "Volcano Union Inn"; Feist Wines ← "Feist Wines at the Drytown Social Club" / "Drytown Social Club" / "Dry Town Social Club".
 
-**Presentation:** matched events list in feed order — `start_date` ascending — with no cap. The section is hidden entirely when nothing matches.
+**Presentation:** upcoming matches list in feed order — `start_date` ascending — with no cap. Past events are available on demand: when a place has past matches, a collapsed **"Past events (N)"** expander sits under the upcoming list — closed on every page load, with no persistence — and opening it lists the past events **most recent first**, in the same row shape with the same events-site links, no cap. A place with past events but nothing upcoming shows the section (headed "Events here") with only that expander; a place with neither keeps the section hidden entirely. Aliases feed both the upcoming and past buckets identically.
 
 The matcher is byte-identical on both Places sites. The Gold Country site matches against the full collection; the Lenwood site first narrows its places to its own scope (Santa Clara, Santa Cruz, and San Mateo counties), then runs the identical matcher.
 
@@ -55,7 +55,7 @@ The events app opens on **Upcoming**. It also offers **Past events** and **All d
 
 - A past-dated publish lands in **Past events** (newest first) and in **All dates**. Publishing has no date gate — a past event publishes exactly like a future one.
 - Searching from Upcoming does **not** surface past events; the search composes with the active date view, so a past event is found from Past events or All dates.
-- A multi-day event counts as upcoming until its **end date** passes. (On a Places detail page the same event drops off when its start date passes — §3. The two surfaces deliberately differ: the app answers "what can I still go to," the place page answers "what's coming up here.")
+- A multi-day event counts as upcoming until its **end date** passes. (On a Places detail page the same event moves to the collapsed Past events list when its start date passes — §3. The two surfaces deliberately differ: the app answers "what can I still go to," the place page answers "what's coming up here, and what happened here before.")
 
 ---
 
