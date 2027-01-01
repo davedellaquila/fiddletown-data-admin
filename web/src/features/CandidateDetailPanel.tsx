@@ -108,6 +108,52 @@ export default function CandidateDetailPanel({
   const linkUrl = draft.website_url?.trim() || draft.source_url
   const imagePreviewUrl = normalizeExternalUrl(draft.image_url)
 
+  // Confirm-dialog content (Dave's quick fixes, 2027-01-01): both
+  // confirmation dialogs open by naming the event (title, formatted date,
+  // venue), then the consequence line, then labeled metadata — so what's
+  // being confirmed is identifiable at a glance. The publish consequence
+  // says plainly when the event is past-dated (it lands in Past events).
+  const summaryDate = (() => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(draft.start_date ?? '')
+    if (!m) return null
+    const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]))
+    return d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })
+  })()
+  const venueName = (draft.location ?? '').split(',')[0].trim()
+  const todayLocal = (() => {
+    const t = new Date()
+    return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`
+  })()
+  const isPastDated = !!draft.start_date && draft.start_date < todayLocal
+  const confirmSummary = (
+    <p style={{ margin: '0 0 8px', fontSize: 16, fontWeight: 600 }}>
+      {draft.title}
+      {(summaryDate || venueName) && (
+        <span style={{ display: 'block', marginTop: 2, fontSize: 13.5, fontWeight: 400, color: muted }}>
+          {[summaryDate, venueName].filter(Boolean).join(' · ')}
+        </span>
+      )}
+    </p>
+  )
+  const confirmDetails = (
+    <div style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', columnGap: 12, rowGap: 6, fontSize: 13.5, marginTop: 14 }}>
+      <span style={{ color: muted }}>Slug</span>
+      <code style={{ overflowWrap: 'anywhere' }}>{slugPreview}</code>
+      {keywords.length > 0 && (
+        <>
+          <span style={{ color: muted }}>Keywords</span>
+          <span>{keywords.join(', ')}</span>
+        </>
+      )}
+      {linkUrl && (
+        <>
+          <span style={{ color: muted }}>Link</span>
+          <a href={linkUrl} target="_blank" rel="noopener noreferrer" style={{ overflowWrap: 'anywhere' }}>{linkUrl}</a>
+        </>
+      )}
+    </div>
+  )
+
   const set = <K extends keyof EventCandidate>(key: K, value: EventCandidate[K]) => {
     onDraftChange({ ...draft, [key]: value })
   }
@@ -325,16 +371,12 @@ export default function CandidateDetailPanel({
       </div>
 
       <ModalDialog isOpen={showPublishConfirm} onClose={onPublishCancel} title="Approve and Publish" busy={busy}>
-        <p style={{ marginTop: 0 }}>
+        {confirmSummary}
+        <p style={{ margin: 0 }}>
           Creates a <strong>published</strong> event — it will appear on the public site immediately.
+          {isPastDated && <> Its date has passed, so it will land in <strong>Past events</strong>.</>}
         </p>
-        <p style={{ fontSize: 14, color: muted }}>Slug preview: <code>{slugPreview}</code></p>
-        {keywords.length > 0 && (
-          <p style={{ fontSize: 14, color: muted }}>
-            Keywords: {keywords.join(', ')}
-          </p>
-        )}
-        {linkUrl && <p style={{ fontSize: 13 }}>Link: <a href={linkUrl} target="_blank" rel="noopener noreferrer">{linkUrl}</a></p>}
+        {confirmDetails}
         <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 16 }}>
           <button type="button" className="btn" onClick={onPublishCancel} disabled={busy} title="Cancel (Esc)">Cancel</button>
           <button type="button" className="btn" onClick={onPublishConfirm} disabled={busy} title="Publish event (Enter)" style={{ background: '#16a34a', color: '#fff', borderColor: '#16a34a' }}>{busy ? 'Publishing…' : 'Publish event'}</button>
@@ -342,14 +384,11 @@ export default function CandidateDetailPanel({
       </ModalDialog>
 
       <ModalDialog isOpen={showApproveConfirm} onClose={onApproveCancel} title="Approve as Draft" busy={busy}>
-        <p style={{ marginTop: 0 }}>
+        {confirmSummary}
+        <p style={{ margin: 0 }}>
           Creates a <strong>draft</strong> event only — it will not appear on the public site until published in Events.
         </p>
-        <p style={{ fontSize: 14, color: muted }}>Slug preview: <code>{slugPreview}</code></p>
-        {keywords.length > 0 && (
-          <p style={{ fontSize: 14, color: muted }}>Keywords: {keywords.join(', ')}</p>
-        )}
-        {linkUrl && <p style={{ fontSize: 13 }}>Link: <a href={linkUrl} target="_blank" rel="noopener noreferrer">{linkUrl}</a></p>}
+        {confirmDetails}
         <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 16 }}>
           <button type="button" className="btn" onClick={onApproveCancel} disabled={busy} title="Cancel (Esc)">Cancel</button>
           <button type="button" className="btn" onClick={onApproveConfirm} disabled={busy} title="Create draft event (Enter)" style={{ background: '#2563eb', color: '#fff', borderColor: '#2563eb' }}>{busy ? 'Creating draft…' : 'Create draft event'}</button>
