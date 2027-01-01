@@ -16,7 +16,31 @@
  * 
  * @module ModalDialog
  */
-import React from 'react'
+import React, { useEffect, useState } from 'react'
+
+/**
+ * The app's active theme, read from the `data-theme` attribute App sets
+ * on <html> and kept current with a MutationObserver. ModalDialog takes
+ * no darkMode prop (its callers don't pass one), so it follows the app
+ * from here. (Added 2027-01-01: the dialog previously hardcoded a white
+ * light-mode surface — in dark mode it rendered white while its content
+ * followed the app's dark theme, leaving inherited-color lines nearly
+ * invisible on white.)
+ */
+function useDataThemeDark(): boolean {
+  const [dark, setDark] = useState<boolean>(
+    () => document.documentElement.getAttribute('data-theme') === 'dark'
+  )
+  useEffect(() => {
+    const el = document.documentElement
+    const read = () => setDark(el.getAttribute('data-theme') === 'dark')
+    read()
+    const obs = new MutationObserver(read)
+    obs.observe(el, { attributes: true, attributeFilter: ['data-theme'] })
+    return () => obs.disconnect()
+  }, [])
+  return dark
+}
 
 /**
  * Props for ModalDialog component
@@ -44,6 +68,8 @@ export default function ModalDialog({
   maxWidth = '700px',
   busy = false
 }: ModalDialogProps) {
+  const darkMode = useDataThemeDark()
+
   // Don't render if not open (conditional rendering for performance)
   if (!isOpen) return null
 
@@ -91,25 +117,29 @@ export default function ModalDialog({
       onKeyDown={handleKeyDown}
       tabIndex={-1}
     >
-      <div 
-        style={{ 
-          background: 'white', 
-          padding: '32px', 
-          borderRadius: '12px', 
-          maxWidth: maxWidth, 
-          width: '100%', 
-          maxHeight: '90vh', 
+      <div
+        style={{
+          background: darkMode ? '#1f2937' : 'white',
+          // Explicit text color: dialog children that don't set their own
+          // color (intro lines, link lines) inherit from here, so they
+          // always land on the matching side of the theme.
+          color: darkMode ? '#f9fafb' : '#1f2937',
+          padding: '32px',
+          borderRadius: '12px',
+          maxWidth: maxWidth,
+          width: '100%',
+          maxHeight: '90vh',
           overflow: 'auto',
           boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04)',
-          border: '1px solid rgba(0, 0, 0, 0.1)'
+          border: `1px solid ${darkMode ? '#374151' : 'rgba(0, 0, 0, 0.1)'}`
         }}
         onClick={(e) => e.stopPropagation()} // Prevent backdrop click when clicking inside dialog
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '24px' }}>
-          <h3 style={{ margin: 0, fontSize: '24px', fontWeight: '600', color: '#1f2937' }}>
+          <h3 style={{ margin: 0, fontSize: '24px', fontWeight: '600', color: darkMode ? '#f9fafb' : '#1f2937' }}>
             {title}
           </h3>
-          <button 
+          <button
             onClick={onClose}
             disabled={busy}
             style={{
@@ -117,7 +147,7 @@ export default function ModalDialog({
               border: 'none',
               fontSize: '24px',
               cursor: busy ? 'not-allowed' : 'pointer',
-              color: busy ? '#9ca3af' : '#6b7280',
+              color: busy ? '#9ca3af' : (darkMode ? '#d1d5db' : '#6b7280'),
               padding: '4px'
             }}
             title="Close"
