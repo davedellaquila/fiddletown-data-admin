@@ -5,6 +5,7 @@ import type { EventCandidate, CandidatePriority } from '../../shared/types/model
 import { CANDIDATE_PRIORITY_VALUES } from '../../shared/types/index'
 import {
   getMissingPublishFields,
+  publishFieldLabel,
   type PublishFieldKey,
 } from '../../shared/utils/candidatePublishFields'
 import { generateEventSlug } from '../../shared/utils/eventSlug'
@@ -145,6 +146,7 @@ export default function CandidateDetailPanel({
         {missing.length > 0 && (
           <div style={{ marginBottom: 16, padding: 12, borderRadius: 8, background: warnBg, border: `1px solid ${warnBorder}`, fontSize: 14 }}>
             <strong>{missing.length} field{missing.length === 1 ? '' : 's'} missing for publish</strong>
+            <div style={{ marginTop: 4 }}>Missing for publish: {missing.map((key) => publishFieldLabel(key)).join(', ')}</div>
             <div style={{ marginTop: 4, color: muted }}>Draft can still be created.</div>
           </div>
         )}
@@ -171,7 +173,7 @@ export default function CandidateDetailPanel({
               alignItems: 'end',
             }}
           >
-            <FormField darkMode={darkMode} editingId={draft.id} label="Image URL" name="image_url" type="url" value={draft.image_url ?? ''} onChange={(v) => set('image_url', String(v) || null)} />
+            <FormField darkMode={darkMode} editingId={draft.id} label={warnLabel('Image URL', missing, 'image_url')} name="image_url" type="url" value={draft.image_url ?? ''} onChange={(v) => set('image_url', String(v) || null)} warning={fieldWarn(missing, 'image_url')} warningHint={PUBLISH_FIELD_HINT} />
             {imagePreviewUrl && (
               <button
                 type="button"

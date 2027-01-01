@@ -305,8 +305,8 @@ Fields to flag when empty: `location`, `short_description`, `website_url` (and `
 
 | Pattern | Implementation |
 |---------|----------------|
-| **Summary banner** | Top of detail panel: "N fields missing for publish" + "Draft can still be created." |
-| **Field-level** | Amber border + ⚠ on label + hint "Needed before publish" |
+| **Summary banner** | Top of detail panel: "N fields missing for publish" + a "Missing for publish: …" line naming each missing field by its publish label (`publishFieldLabel`) + "Draft can still be created." (Dave, 2027-01-01: the count alone doesn't say which field — the banner must name them.) |
+| **Field-level** | Amber border + ⚠ on label + hint "Needed before publish" — on **every** publish-required field, `image_url` included (it was the one field missing the marker when Dave hit this). |
 | **Not blocking** | Approve as Draft remains enabled |
 
 Do not use browser alerts. Flags recompute on field blur/save.
