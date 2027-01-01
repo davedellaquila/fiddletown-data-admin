@@ -1,16 +1,18 @@
 # Keyless hosting deploy for the SSA Admin (fiddletown-events).
 #
-# Every push to main builds web/ and deploys Firebase Hosting — the push
-# is the publish. Authentication is Workload Identity Federation: the
-# workflow impersonates github-deployer@fiddletown-events (Hosting Admin
-# only), bound to this repository. No keys are stored anywhere.
+# MANUAL DISPATCH ONLY — pushing to main stages the code; it never
+# publishes. Publishing is an approved step: when a change is built,
+# committed, and QA-gated, Dave is asked in the main chat, and on his yes
+# Astro triggers this workflow. (Dave can always run the manual deploy
+# commands himself instead — see docs/AGENT_ONBOARDING.md.)
+# Authentication is Workload Identity Federation: the workflow
+# impersonates github-deployer@fiddletown-events (Hosting Admin only),
+# bound to this repository. No keys are stored anywhere.
 # The six VITE_FIREBASE_* values are GitHub Actions *variables* (public
 # web config), written to web/.env.local at build time — never committed.
 name: Deploy hosting
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
