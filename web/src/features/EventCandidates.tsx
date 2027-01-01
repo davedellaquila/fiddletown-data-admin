@@ -17,6 +17,8 @@ import {
   fetchEventById,
   fetchEventCandidates,
   fetchEventSources,
+  fetchPublishedEventSignals,
+  fetchTrackedVenueNames,
   rejectEventCandidate,
   updateEventCandidate,
   verifyCandidateStatus,
@@ -25,6 +27,13 @@ import {
 import { applyDerivedPriceKeyword, syncEventKeywords, fetchAllKeywordNames } from '../../shared/utils/eventKeywords'
 import { getMissingPublishFields } from '../../shared/utils/candidatePublishFields'
 import { sortCandidates } from '../../shared/utils/candidateSort'
+import {
+  buildSignalIndex,
+  classifyCandidate,
+  sortByTier,
+  type CandidateTierInfo,
+  type SignalIndex,
+} from '../../shared/utils/candidateTiers'
 import { suggestCandidateKeywords, suggestKeywordsForCandidates } from '../../shared/utils/suggestCandidateKeywords'
 
 type TabKey = 'actionable' | 'approved' | 'rejected' | 'duplicates' | 'all'
@@ -76,6 +85,7 @@ export default function EventCandidates({ darkMode }: EventCandidatesProps) {
   const [tab, setTab] = useState<TabKey>('actionable')
   const [rows, setRows] = useState<EventCandidate[]>([])
   const [sources, setSources] = useState<{ id: string; name: string }[]>([])
+  const [signalIndex, setSignalIndex] = useState<SignalIndex | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [search, setSearch] = useState('')
@@ -134,6 +144,19 @@ export default function EventCandidates({ darkMode }: EventCandidatesProps) {
 
   useEffect(() => { load() }, [load])
 
+  // Tier signals (published events + tracked Places venues) load once per
+  // sign-in; classification is a pure function of these + the candidate.
+  useEffect(() => {
+    if (IS_DEVELOPMENT_MODE && !isAuthenticated) return
+    let cancelled = false
+    Promise.all([fetchPublishedEventSignals(db), fetchTrackedVenueNames(db)])
+      .then(([events, venueNames]) => {
+        if (!cancelled) setSignalIndex(buildSignalIndex(events, venueNames))
+      })
+      .catch(() => { if (!cancelled) setSignalIndex(null) })
+    return () => { cancelled = true }
+  }, [isAuthenticated])
+
   useEffect(() => {
     if (IS_DEVELOPMENT_MODE && !isAuthenticated) return
     fetchAllKeywordNames(db)
@@ -157,6 +180,21 @@ export default function EventCandidates({ darkMode }: EventCandidatesProps) {
       return hay.includes(q)
     })
   }, [rows, search, sourceFilter, priorityFilter, sources])
+
+  const tierById = useMemo(() => {
+    if (!signalIndex) return null
+    const map = new Map<string, CandidateTierInfo>()
+    for (const r of rows) map.set(r.id, classifyCandidate(r, signalIndex))
+    return map
+  }, [rows, signalIndex])
+
+  // Actionable only (Dave's ruling, 2027-01-01): Series first, Tracked venue
+  // next, One-offs last. Stable — AC-3 order stands within each tier. Other
+  // tabs keep the plain AC-3 order. Until signals load, AC-3 order shows.
+  const displayed = useMemo(() => {
+    if (tab !== 'actionable' || !tierById) return filtered
+    return sortByTier(filtered, (r) => tierById.get(r.id)?.tier ?? 2)
+  }, [filtered, tab, tierById])
 
   const selected = filtered.find((r) => r.id === selectedId) ?? null
 
@@ -401,14 +439,15 @@ export default function EventCandidates({ darkMode }: EventCandidatesProps) {
           <div className="candidate-queue" style={{ width: isMobile ? '100%' : '35%', minWidth: isMobile ? undefined : 280, borderRight: `1px solid ${border}`, overflow: 'auto' }}>
             {loading ? (
               <p style={{ padding: 16, color: muted }}>Loading candidates…</p>
-            ) : filtered.length === 0 ? (
+            ) : displayed.length === 0 ? (
               <p style={{ padding: 16, color: muted }}>No candidates in this view.</p>
             ) : (
               <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
-                {filtered.map((row) => {
+                {displayed.map((row) => {
                   const active = row.id === selectedId
                   const link = row.website_url || row.source_url
                   const suggestedCount = suggestedKeywordsById.get(row.id)?.length ?? 0
+                  const tierInfo = tab === 'actionable' ? tierById?.get(row.id) : undefined
                   return (
                     <li key={row.id}>
                       <button
@@ -430,6 +469,31 @@ export default function EventCandidates({ darkMode }: EventCandidatesProps) {
                       >
                         <div className="candidate-row-heading" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                           <strong className="candidate-row-title" style={{ flex: 1 }}>{row.title}</strong>
+                          {tierInfo && (
+                            <span
+                              className="candidate-pill"
+                              title={tierInfo.reason}
+                              style={{
+                                fontSize: 11,
+                                padding: '2px 8px',
+                                borderRadius: 999,
+                                background:
+                                  tierInfo.tier === 0
+                                    ? (darkMode ? '#14532d' : '#dcfce7')
+                                    : tierInfo.tier === 1
+                                      ? (darkMode ? '#1e3a5f' : '#e0e7ff')
+                                      : (darkMode ? '#374151' : '#f3f4f6'),
+                                color:
+                                  tierInfo.tier === 0
+                                    ? (darkMode ? '#bbf7d0' : '#166534')
+                                    : tierInfo.tier === 1
+                                      ? (darkMode ? '#bfdbfe' : '#3730a3')
+                                      : (darkMode ? '#d1d5db' : '#6b7280'),
+                              }}
+                            >
+                              {tierInfo.label}
+                            </span>
+                          )}
                           <span className="candidate-pill" style={{ fontSize: 11, padding: '2px 8px', borderRadius: 999, background: darkMode ? '#374151' : '#e5e7eb' }}>{row.priority}</span>
                           <span className="candidate-pill" style={{ fontSize: 11, padding: '2px 8px', borderRadius: 999, background: darkMode ? '#1e3a5f' : '#dbeafe' }}>{row.status}</span>
                         </div>

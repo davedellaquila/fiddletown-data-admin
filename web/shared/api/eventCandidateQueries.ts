@@ -43,6 +43,45 @@ export async function fetchEventCandidates(
   return rows
 }
 
+/**
+ * Slim published-event projection for candidate tier classification
+ * (shared/utils/candidateTiers). Same deleted_at filter the Events section
+ * uses (no composite index needed); status is filtered client-side.
+ */
+export async function fetchPublishedEventSignals(
+  db: Firestore
+): Promise<{ name: string; location: string | null; host_org: string | null }[]> {
+  const snap = await getDocs(
+    query(collection(db, 'events'), where('deleted_at', '==', null))
+  )
+  const rows: { name: string; location: string | null; host_org: string | null }[] = []
+  for (const d of snap.docs) {
+    const data = d.data()
+    if (data.status !== 'published') continue
+    rows.push({
+      name: (data.name as string) ?? '',
+      location: (data.location as string) ?? null,
+      host_org: (data.host_org as string) ?? null,
+    })
+  }
+  return rows
+}
+
+/** Names of live Places (locations) records — the tracked-venue list. */
+export async function fetchTrackedVenueNames(db: Firestore): Promise<string[]> {
+  const snap = await getDocs(
+    query(collection(db, 'locations'), where('deleted_at', '==', null))
+  )
+  const names: string[] = []
+  for (const d of snap.docs) {
+    const data = d.data()
+    if (data.status && data.status !== 'published') continue
+    const name = data.name as string
+    if (name) names.push(name)
+  }
+  return names
+}
+
 export async function fetchEventSources(db: Firestore) {
   const snap = await getDocs(
     query(collection(db, 'eventSources'), where('active', '==', true), orderBy('name'))
