@@ -42,6 +42,17 @@ Also useful: [`.cursorrules`](../.cursorrules), [`.cursor/patterns.md`](../.curs
 
 ---
 
+## First-run setup (fresh machine or fresh project)
+
+Two project-level gaps only surface on a first run — both bit on 2027-01-01, so both are setup steps now, not discoveries:
+
+1. **`web/.env.local` must exist before building.** It carries all six `VITE_FIREBASE_*` variables and is gitignored, so `git pull` never brings it. Without it the build bakes the config in as undefined and the deployed admin dies at module load (`auth/invalid-api-key`). Guards since 8624bef: `npm run build` stops at `scripts/check-env.mjs` naming the missing variables, and the app renders a "Configuration missing" page instead of a blank one if a config-less build ships anyway.
+2. **The hosting domain must be on the Firebase Authentication authorized-domains list.** Magic-link sign-in sends with a continue URL of `<origin>/auth/callback` (`web/src/lib/firebaseAuth.ts`), and Firebase rejects it with `auth/unauthorized-continue-uri` until the domain is allowlisted. Firebase Console → **Authentication → Settings → Authorized domains → Add domain**: `fiddletown-events.web.app`. Repeat for any new serving domain (custom domains included).
+
+Deploy sequence (from the PM's Firebase-authed machine — never the agent VM): `git pull` → `cd web && npm run build` → `firebase deploy --only hosting --project fiddletown-events` from the repo root. The admin lives only at https://fiddletown-events.web.app/admin — fiddletowngazette.com is GitHub Pages and 404s there.
+
+---
+
 ## Session end (if you changed anything)
 
 1. Add a **Team Log** row: `Date | Role | Topic | Message | Action needed`
