@@ -508,9 +508,39 @@ export default function EventCandidates({ darkMode }: EventCandidatesProps) {
             </button>
           ))}
         </div>
-        <p className="candidate-shortcut-hint" style={{ margin: '0 0 10px', fontSize: 12.5, color: muted }}>
-          Shortcuts: <strong>A</strong> approve as draft · <strong>P</strong> approve &amp; publish · <strong>X</strong> reject · <strong>↑ ↓</strong> or <strong>J K</strong> move · <strong>Enter</strong> confirms · <strong>Esc</strong> cancels — they pause while you type.
-        </p>
+        <div
+          className="candidate-shortcut-legend"
+          role="note"
+          aria-label="Keyboard shortcuts"
+          style={{
+            display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px 14px',
+            margin: '0 0 12px', padding: '7px 12px',
+            border: `1px solid ${border}`, borderRadius: 10,
+            background: darkMode ? '#1f2937' : '#f9fafb',
+            fontSize: 12.5, color: muted,
+          }}
+        >
+          <span style={{ fontWeight: 600, color: darkMode ? '#e5e7eb' : '#374151' }}>⌨ Shortcuts</span>
+          {([
+            ['A', 'Approve as draft'],
+            ['P', 'Approve & publish'],
+            ['X', 'Reject'],
+            ['↑ ↓ / J K', 'Move'],
+            ['Enter', 'Confirm'],
+            ['Esc', 'Cancel'],
+          ] as [string, string][]).map(([keyLabel, action]) => (
+            <span key={keyLabel} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <kbd style={{
+                fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: 11,
+                padding: '1px 6px', borderRadius: 5, whiteSpace: 'nowrap',
+                border: `1px solid ${border}`, background: darkMode ? '#111827' : '#fff',
+                color: darkMode ? '#f9fafb' : '#111827', boxShadow: '0 1px 0 rgba(0,0,0,0.12)',
+              }}>{keyLabel}</kbd>
+              {action}
+            </span>
+          ))}
+          <span style={{ marginLeft: 'auto' }}>They pause while you type.</span>
+        </div>
         <div className="responsive-filters candidate-filters" style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
           <input
             className="input candidate-search"

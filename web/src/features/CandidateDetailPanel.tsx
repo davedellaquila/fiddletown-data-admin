@@ -291,6 +291,37 @@ export default function CandidateDetailPanel({
         )}
       </div>
 
+      <div
+        className="candidate-panel-shortcut-legend"
+        role="note"
+        aria-label="Keyboard shortcuts"
+        style={{
+          display: 'flex', flexWrap: 'wrap', justifyContent: 'center', alignItems: 'center',
+          gap: '4px 12px', marginTop: 10, padding: '6px 10px',
+          border: `1px solid ${border}`, borderRadius: 8,
+          fontSize: 11.5, color: muted,
+        }}
+      >
+        {([
+          ['A', 'Draft'],
+          ['P', 'Publish'],
+          ['X', 'Reject'],
+          ['↑↓ / JK', 'Move'],
+          ['Enter', 'Confirm'],
+          ['Esc', 'Cancel'],
+        ] as [string, string][]).map(([keyLabel, action]) => (
+          <span key={keyLabel} style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+            <kbd style={{
+              fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: 10.5,
+              padding: '0 5px', borderRadius: 4, whiteSpace: 'nowrap',
+              border: `1px solid ${border}`, background: darkMode ? '#111827' : '#f9fafb',
+              color: darkMode ? '#f9fafb' : '#111827',
+            }}>{keyLabel}</kbd>
+            {action}
+          </span>
+        ))}
+      </div>
+
       <ModalDialog isOpen={showPublishConfirm} onClose={onPublishCancel} title="Approve and Publish" busy={busy}>
         <p style={{ marginTop: 0 }}>
           Creates a <strong>published</strong> event — it will appear on the public site immediately.
