@@ -37,13 +37,15 @@ Each Places detail page runs a client-side matcher (`applyEvents`) against the *
 2. The event's `location` exactly equals the place name.
 3. The place name (two or more words) appears in the location as a **whole phrase**.
 4. The location text (8+ characters, 2+ words) is a **prefix** of the place name.
-5. A single-word place name that is also a town name appears as a whole word in the location **not followed by a street suffix** (so a street address containing the town's name does not match).
+5. A single-word place name that is also a town name (in the data: the word appears as some record's city) appears as a whole word in the location **not followed by a street suffix** (so a street address containing the town's name does not match).
 
 There is no bare substring matching beyond these rules.
 
+A place record may also carry **aliases** — other names the venue is actually billed as in event listings (for example, "Kennedy Gold Mine" for the Kennedy Mine record). Aliases are tested under rules 1–4 by the same code path as the place name itself; the town-name rule (5) applies to the place name only. Seeded aliases at launch: Kennedy Mine ← "Kennedy Gold Mine"; Acorn Ridge Casino — Stonecreek Kitchen ← "Acorn Ridge Casino"; Chew Kee Store ← "Chew Kee Museum"; D'Agostini Family Wines ← "D'Agostini Wines"; Iron Hub Winery ← "Iron Hub"; The Lube Room Saloon ← "Lube Room Saloon"; Rancho Victoria Vineyard ← "Rancho Victoria"; Volcano Union Inn + Pub ← "Volcano Union Inn"; Feist Wines ← "Feist Wines at the Drytown Social Club" / "Drytown Social Club" / "Dry Town Social Club".
+
 **Presentation:** matched events list in feed order — `start_date` ascending — with no cap. The section is hidden entirely when nothing matches.
 
-The matcher is byte-identical on both Places sites. The Lenwood site matches only within its own scope (Santa Clara, Santa Cruz, and San Mateo counties); the Gold Country site covers everything else.
+The matcher is byte-identical on both Places sites. The Gold Country site matches against the full collection; the Lenwood site first narrows its places to its own scope (Santa Clara, Santa Cruz, and San Mateo counties), then runs the identical matcher.
 
 ---
 
