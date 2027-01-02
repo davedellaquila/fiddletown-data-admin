@@ -72,6 +72,15 @@ Added 2027-01-01 at Dave's request — the fleet's database pages have always do
 - `web/src/features/UpdateBanner.tsx` fetches the page's own URL with `cache: 'no-store'` — on mount, on window focus, when the tab becomes visible, and every 5 minutes — and compares the served stamp with the running one. A newer served stamp shows a bottom pill: **"A new version is available" + a Reload button** (plus a dismiss ✕ for that build). It **never reloads on its own** — Dave may be mid-edit; the banner waits. A per-session guard (`sessionStorage` `ssaAdmin.reloadedFor`) keeps CDN lag from nagging after a reload.
 - The running build's stamp shows quietly in the sidebar, under the Sign out button ("Build 202701011430"), so "which build am I on?" is always answerable at a glance.
 
+## Candidate URL fields (Dave's split, 2027-01-01)
+
+Candidates and events carry two distinct URL fields — do not conflate them:
+
+- **`website_url`** — the reader-facing link (the event's or host's own page). It is the only URL written to a published event's public link field, and publish requires it.
+- **`source_url`** — provenance: where the candidate was found. Admin-facing only; it never publishes (the public feed projection excludes source fields entirely). The approve-flow duplicate check still tests it, so an already-published listing is caught even when it only appears as a source.
+
+Intake routes write **Source URL on arrival** (the Gmail intake leaves Website URL empty for triage to decide). The external candidate monitor's runner is outside this repo and cannot be changed from here — its candidates may land without a Source URL; the panel's editable Source URL field covers manual completion.
+
 ## Session end (if you changed anything)
 
 1. Add a **Team Log** row: `Date | Role | Topic | Message | Action needed`

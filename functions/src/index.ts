@@ -156,22 +156,56 @@ export async function approveCandidateAndPublishCore(
     if (!c.short_description?.trim()) {
       throw new HttpsError('failed-precondition', 'Short description is required to publish.');
     }
-    const resolvedUrl = (c.website_url?.trim() || c.source_url?.trim()) ?? '';
+    // The two URL fields (Dave's split, 2027-01-01): the published event
+    // carries the candidate's Website URL only — the reader-facing link.
+    // Source URL is provenance and never reaches the event's public
+    // fields. (The draft flow already worked this way.)
+    const resolvedUrl = c.website_url?.trim() ?? '';
     if (!resolvedUrl) {
-      throw new HttpsError('failed-precondition', 'Website or source URL is required to publish.');
+      throw new HttpsError('failed-precondition', 'Website URL is required to publish.');
     }
     const normalizedUrl = normalizeEventUrl(resolvedUrl);
     const now = new Date().toISOString();
 
-    // Dedup: reuse the published event with the same listing URL + schedule
-    // (migration 009/010). Prefer the one with the most keywords, then oldest.
-    const dupSnap = await tx.get(
-      db.collection('events')
-        .where('status', '==', 'published')
-        .where('website_url_normalized', '==', normalizedUrl)
-    );
+    // Dedup: reuse the published event with the same link + schedule
+    // (migration 009/010), checked against BOTH of the candidate's URLs
+    // (website and source), because either may be the listing the event
+    // was published from. The match pool comes from the stored
+    // normalized link AND from a same-start-date scan compared in code —
+    // script-entered events carry no website_url_normalized field, and
+    // the stored-field query alone is blind to them (the 2027-01-01
+    // Vino Noceto / Tropicali duplicates). Prefer the match with the
+    // most keywords, then oldest.
+    const linkTargets = [
+      ...new Set([normalizedUrl, normalizeEventUrl(c.source_url)].filter(Boolean)),
+    ];
+    const pool = new Map<string, FirebaseFirestore.QueryDocumentSnapshot>();
+    for (const target of linkTargets) {
+      const snap = await tx.get(
+        db.collection('events')
+          .where('status', '==', 'published')
+          .where('website_url_normalized', '==', target)
+      );
+      for (const doc of snap.docs) pool.set(doc.id, doc);
+    }
+    if (c.start_date) {
+      const sameDay = await tx.get(
+        db.collection('events')
+          .where('status', '==', 'published')
+          .where('start_date', '==', c.start_date)
+      );
+      for (const doc of sameDay.docs) {
+        if (pool.has(doc.id)) continue;
+        const d = doc.data();
+        const eventLinks = [
+          normalizeEventUrl(d.website_url as string | null),
+          normalizeEventUrl(d.source_url as string | null),
+        ];
+        if (eventLinks.some((l) => l && linkTargets.includes(l))) pool.set(doc.id, doc);
+      }
+    }
     let best: FirebaseFirestore.QueryDocumentSnapshot | null = null;
-    for (const doc of dupSnap.docs) {
+    for (const doc of pool.values()) {
       const d = doc.data();
       if (d.deleted_at) continue;
       if (!schedulesShare(d as Schedule, c)) continue;

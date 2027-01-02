@@ -117,7 +117,14 @@ export default function CandidateDetailPanel({
 
   const missing = getMissingPublishFields(draft)
   const slugPreview = generateEventSlug(draft.title, draft.start_date)
-  const linkUrl = draft.website_url?.trim() || draft.source_url
+  // The two URL fields (Dave's split, 2027-01-01): Website URL is the
+  // reader-facing link that publishes with the event; Source URL is
+  // provenance (where the candidate was found) and never publishes.
+  // The dialogs' Link line shows the Website URL only. The image
+  // sourcing dialog reads the listing wherever it lives, so it gets
+  // the website-or-source fallback.
+  const websiteUrl = draft.website_url?.trim() ?? ''
+  const listingUrl = websiteUrl || draft.source_url
   const imagePreviewUrl = normalizeExternalUrl(draft.image_url)
 
   // Confirm-dialog content (Dave's quick fixes, 2027-01-01): both
@@ -157,10 +164,16 @@ export default function CandidateDetailPanel({
           <span>{keywords.join(', ')}</span>
         </>
       )}
-      {linkUrl && (
+      {websiteUrl && (
         <>
           <span style={{ color: muted }}>Link</span>
-          <a href={linkUrl} target="_blank" rel="noopener noreferrer" style={{ overflowWrap: 'anywhere' }}>{linkUrl}</a>
+          <a href={websiteUrl} target="_blank" rel="noopener noreferrer" style={{ overflowWrap: 'anywhere' }}>{websiteUrl}</a>
+        </>
+      )}
+      {draft.source_url && (
+        <>
+          <span style={{ color: muted }}>Source</span>
+          <a href={draft.source_url} target="_blank" rel="noopener noreferrer" style={{ overflowWrap: 'anywhere' }}>{draft.source_url}</a>
         </>
       )}
     </div>
@@ -317,6 +330,16 @@ export default function CandidateDetailPanel({
             endIconTitle="Open URL in new tab"
             onEndIconClick={draft.website_url?.trim() ? () => openExternalUrl(draft.website_url) : undefined}
           />
+          <FormField
+            darkMode={darkMode}
+            editingId={draft.id}
+            label="Source URL"
+            name="source_url"
+            type="url"
+            value={draft.source_url ?? ''}
+            onChange={(v) => set('source_url', String(v))}
+            placeholder="Where this candidate was found — provenance only, never published"
+          />
           <KeywordSelector
             label="Keywords"
             value={keywords}
@@ -431,7 +454,7 @@ export default function CandidateDetailPanel({
         title={draft.title}
         venueName={venueName}
         hostOrg={draft.host_org}
-        listingUrl={linkUrl}
+        listingUrl={listingUrl}
         db={db}
         functions={functions}
       />

@@ -57,7 +57,9 @@ This document defines the business logic contracts that both the web (TypeScript
 
 ### Candidate approve and publish (Event Triage M2)
 
-**Contract**: Publish requires title, start_date, location, short_description, and website_url (or source_url fallback). Keywords are optional but set in the triage UI before publish.
+**Contract**: Publish requires title, start_date, location, short_description, and website_url. Keywords are optional but set in the triage UI before publish.
+
+**The two URL fields (Dave's split, 2027-01-01):** `website_url` is the reader-facing link (the event's or host's own page) — it is the only URL that publishes with the event. `source_url` is provenance (where the candidate was found) — admin-facing only, never written to the published event's public fields. The publish flow used to fall back to source_url when website_url was empty; it no longer does. The duplicate check, however, tests BOTH of the candidate's URLs against published events (matching their stored normalized website link, or — for script-entered events that carry no normalized field — their raw website/source URLs normalized in code within a same-start-date scan), so a candidate whose source is an already-published listing is caught.
 
 **Implementation**:
 - Client validation: `getMissingPublishFields()` in `web/shared/utils/candidatePublishFields.ts`
