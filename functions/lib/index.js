@@ -13,7 +13,7 @@
  * direct Supabase REST queries).
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.rebuildWidgetJson = exports.approveCandidateAndPublish = exports.approveCandidateAsDraft = void 0;
+exports.suggestEventImages = exports.rebuildWidgetJson = exports.approveCandidateAndPublish = exports.approveCandidateAsDraft = void 0;
 exports.approveCandidateAsDraftCore = approveCandidateAsDraftCore;
 exports.approveCandidateAndPublishCore = approveCandidateAndPublishCore;
 const app_1 = require("firebase-admin/app");
@@ -224,7 +224,7 @@ const WIDGET_FIELDS = [
     'id', 'name', 'slug', 'host_org', 'start_date', 'end_date',
     'start_time', 'end_time', 'location', 'website_url', 'image_url',
     'recurrence', 'sort_order', 'description', 'short_description',
-    'is_signature_event', 'status', 'created_at', 'keywordNames',
+    'is_signature_event', 'status', 'created_at', 'keywordNames', 'cost',
 ];
 exports.rebuildWidgetJson = (0, firestore_2.onDocumentWritten)({ document: 'events/{eventId}', region: REGION }, async () => {
     const snap = await db.collection('events')
@@ -258,4 +258,10 @@ exports.rebuildWidgetJson = (0, firestore_2.onDocumentWritten)({ document: 'even
 });
 // Silence unused-import warnings for the converter type (kept for future use).
 void null;
+// ---------------------------------------------------------------------------
+// suggestEventImages — page-image sourcing for the candidate panel
+// (implementation in ./imageSuggest; Dave's request, 2027-01-01)
+// ---------------------------------------------------------------------------
+var imageSuggest_1 = require("./imageSuggest");
+Object.defineProperty(exports, "suggestEventImages", { enumerable: true, get: function () { return imageSuggest_1.suggestEventImages; } });
 //# sourceMappingURL=index.js.map

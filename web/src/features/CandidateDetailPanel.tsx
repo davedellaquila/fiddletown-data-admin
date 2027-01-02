@@ -1,6 +1,11 @@
+import { useState } from 'react'
+import type { Firestore } from 'firebase/firestore'
+import type { Functions } from 'firebase/functions'
 import FormField from '../shared/components/FormField'
 import KeywordSelector from '../shared/components/KeywordSelector'
 import ModalDialog from '../shared/components/ModalDialog'
+import ImageSourceDialog from './ImageSourceDialog'
+import { draftShortDescription } from '../../shared/utils/draftShortDescription'
 import type { EventCandidate, CandidatePriority } from '../../shared/types/models'
 import { CANDIDATE_PRIORITY_VALUES } from '../../shared/types/index'
 import {
@@ -23,6 +28,11 @@ interface CandidateDetailPanelProps {
   keywords: string[]
   existingKeywords: string[]
   keywordsAutoSuggested?: boolean
+  /** For the assist tools (image sourcing): the signed-in Firestore and
+   *  Functions handles. Either may be null in contexts without them, in
+   *  which case the dialog degrades gracefully. */
+  db?: Firestore | null
+  functions?: Functions | null
   onKeywordsChange: (keywords: string[]) => void
   onDraftChange: (draft: EventCandidate) => void
   onClose: () => void
@@ -74,6 +84,8 @@ export default function CandidateDetailPanel({
   keywords,
   existingKeywords,
   keywordsAutoSuggested = false,
+  db = null,
+  functions = null,
   onKeywordsChange,
   onDraftChange,
   onClose,
@@ -158,6 +170,26 @@ export default function CandidateDetailPanel({
     onDraftChange({ ...draft, [key]: value })
   }
 
+  // Assist tools (Dave's request, 2027-01-01): draft a short description
+  // from the long one's own words, and source an image from the venue /
+  // listing / host pages. Both only fill the draft — Dave reviews, edits,
+  // and saves as usual.
+  const [showImageSource, setShowImageSource] = useState(false)
+  const assistBtnStyle: React.CSSProperties = {
+    padding: '6px 12px',
+    borderRadius: 8,
+    border: `1px solid ${border}`,
+    background: 'transparent',
+    color: 'inherit',
+    cursor: 'pointer',
+    fontSize: 13,
+  }
+  const hasLongDescription = !!(draft.description ?? '').trim()
+  const draftFromDescription = () => {
+    const drafted = draftShortDescription(draft.description)
+    if (drafted) set('short_description', drafted)
+  }
+
   return (
     <div
       style={{
@@ -210,6 +242,16 @@ export default function CandidateDetailPanel({
           </div>
           <FormField darkMode={darkMode} editingId={draft.id} label={warnLabel('Location', missing, 'location')} name="location" value={draft.location ?? ''} onChange={(v) => set('location', String(v) || null)} warning={fieldWarn(missing, 'location')} warningHint={PUBLISH_FIELD_HINT} />
           <FormField darkMode={darkMode} editingId={draft.id} label={warnLabel('Short description', missing, 'short_description')} name="short_description" type="textarea" value={draft.short_description ?? ''} onChange={(v) => set('short_description', String(v) || null)} minHeight="60px" warning={fieldWarn(missing, 'short_description')} warningHint={PUBLISH_FIELD_HINT} />
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: -6, flexWrap: 'wrap' }}>
+            <button type="button" style={assistBtnStyle} onClick={draftFromDescription} disabled={!hasLongDescription}>
+              Draft from description
+            </button>
+            <span style={{ fontSize: 12, color: muted }}>
+              {hasLongDescription
+                ? 'Fills this field with the long description’s own opening words — review and edit before saving.'
+                : 'Nothing to draft from — the long description is empty.'}
+            </span>
+          </div>
           <FormField darkMode={darkMode} editingId={draft.id} label="Description" name="description" type="textarea" value={draft.description ?? ''} onChange={(v) => set('description', String(v) || null)} minHeight="100px" />
           <div
             style={{
@@ -252,6 +294,14 @@ export default function CandidateDetailPanel({
                 />
               </button>
             )}
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: -6, flexWrap: 'wrap' }}>
+            <button type="button" style={assistBtnStyle} onClick={() => setShowImageSource(true)}>
+              Source image…
+            </button>
+            <span style={{ fontSize: 12, color: muted }}>
+              Venue photo, listing images, or the host's site — pick from thumbnails.
+            </span>
           </div>
           <FormField
             darkMode={darkMode}
@@ -370,6 +420,21 @@ export default function CandidateDetailPanel({
         ))}
       </div>
 
+      <ImageSourceDialog
+        darkMode={darkMode}
+        isOpen={showImageSource}
+        onClose={() => setShowImageSource(false)}
+        onPick={(url) => {
+          set('image_url', url)
+          setShowImageSource(false)
+        }}
+        title={draft.title}
+        venueName={venueName}
+        hostOrg={draft.host_org}
+        listingUrl={linkUrl}
+        db={db}
+        functions={functions}
+      />
       <ModalDialog isOpen={showPublishConfirm} onClose={onPublishCancel} title="Approve and Publish" busy={busy}>
         {confirmSummary}
         <p style={{ margin: 0 }}>

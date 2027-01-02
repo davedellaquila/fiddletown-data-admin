@@ -289,3 +289,9 @@ export const rebuildWidgetJson = onDocumentWritten(
 
 // Silence unused-import warnings for the converter type (kept for future use).
 void (null as unknown as FirestoreDataConverter<unknown> | null);
+
+// ---------------------------------------------------------------------------
+// suggestEventImages — page-image sourcing for the candidate panel
+// (implementation in ./imageSuggest; Dave's request, 2027-01-01)
+// ---------------------------------------------------------------------------
+export { suggestEventImages } from './imageSuggest';

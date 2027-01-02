@@ -670,6 +670,8 @@ export default function EventCandidates({ darkMode }: EventCandidatesProps) {
               canPublish={canPublish}
               keywords={draftKeywords}
               existingKeywords={existingKeywords}
+              db={db}
+              functions={functions}
               keywordsAutoSuggested={selected ? !keywordsTouchedIds.has(selected.id) : false}
               onKeywordsChange={handleKeywordsChange}
               onDraftChange={handleDraftChange}

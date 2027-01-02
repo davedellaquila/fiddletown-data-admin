@@ -172,3 +172,71 @@ export async function verifyCandidateStatus(
   const snap = await getDoc(doc(db, 'eventCandidates', candidateId))
   return snap.exists() && (snap.data().status as string) === expectedStatus
 }
+
+/** The venue's Places record, for the image-sourcing dialog: its photo
+ *  (first choice in Dave's standing preference order) and its own website
+ *  (the host page the sourcing function reads). Matches by record name,
+ *  then by the record's aliases. Deleted records never match. */
+export interface VenuePlace {
+  name: string
+  slug: string
+  photoUrl: string | null
+  photoCredit: string | null
+  websiteUrl: string | null
+}
+
+export async function fetchVenuePlace(
+  db: Firestore,
+  venueNames: string[]
+): Promise<VenuePlace | null> {
+  const names = [...new Set(venueNames.map((n) => (n || '').trim()).filter(Boolean))]
+  const toPlace = (d: Record<string, unknown>): VenuePlace => ({
+    name: String(d.name ?? ''),
+    slug: String(d.slug ?? ''),
+    photoUrl: (d.photo_url as string) || null,
+    photoCredit: (d.photo_credit as string) || null,
+    websiteUrl: (d.website_url as string) || null,
+  })
+  for (const name of names) {
+    const byName = await getDocs(query(collection(db, 'locations'), where('name', '==', name)))
+    for (const docSnap of byName.docs) {
+      const d = docSnap.data()
+      if (d.deleted_at === null && d.status === 'published') return toPlace(d)
+    }
+    const byAlias = await getDocs(
+      query(collection(db, 'locations'), where('aliases', 'array-contains', name))
+    )
+    for (const docSnap of byAlias.docs) {
+      const d = docSnap.data()
+      if (d.deleted_at === null && d.status === 'published') return toPlace(d)
+    }
+  }
+  return null
+}
+
+export interface SuggestedImage {
+  url: string
+  via: string
+}
+
+export interface ImageSuggestions {
+  listing: SuggestedImage[]
+  host: SuggestedImage[]
+  listingError: boolean
+  hostError: boolean
+}
+
+/** Ask the suggestEventImages function to read the listing page and the
+ *  host's page and return the image URLs it finds there. */
+export async function fetchImageSuggestions(
+  functions: Functions,
+  listingUrl: string,
+  hostUrl: string
+): Promise<ImageSuggestions> {
+  const fn = httpsCallable<
+    { listingUrl: string; hostUrl: string },
+    ImageSuggestions
+  >(functions, 'suggestEventImages')
+  const { data } = await fn({ listingUrl, hostUrl })
+  return data
+}
