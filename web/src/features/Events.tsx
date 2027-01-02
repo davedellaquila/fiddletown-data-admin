@@ -1919,6 +1919,7 @@ export default function Events({ darkMode = false, sidebarCollapsed = false }: E
                     border: `1px solid ${darkMode ? '#4b5563' : '#d1d5db'}`,
                     borderRadius: '6px',
                     color: darkMode ? '#f9fafb' : '#1f2937',
+                    colorScheme: darkMode ? 'dark' : 'light',
                     padding: '8px'
                   }}
                 />
@@ -1939,6 +1940,7 @@ export default function Events({ darkMode = false, sidebarCollapsed = false }: E
                     border: `1px solid ${darkMode ? '#4b5563' : '#d1d5db'}`,
                     borderRadius: '6px',
                     color: darkMode ? '#f9fafb' : '#1f2937',
+                    colorScheme: darkMode ? 'dark' : 'light',
                     padding: '8px'
                   }}
                 />
@@ -3623,25 +3625,25 @@ export default function Events({ darkMode = false, sidebarCollapsed = false }: E
 
               {/* OCR Text Display Section */}
               {editing?.ocr_text && (
-              <div style={{ 
-                marginTop: '24px', 
-                padding: '16px', 
-                background: '#f8fafc', 
-                border: '1px solid #e2e8f0', 
-                borderRadius: '8px' 
+              <div style={{
+                marginTop: '24px',
+                padding: '16px',
+                background: darkMode ? '#1f2937' : '#f8fafc',
+                border: darkMode ? '1px solid #374151' : '1px solid #e2e8f0',
+                borderRadius: '8px'
               }}>
-                <h4 style={{ 
-                  margin: '0 0 12px 0', 
-                  fontSize: '16px', 
-                  fontWeight: '600', 
-                  color: '#374151' 
+                <h4 style={{
+                  margin: '0 0 12px 0',
+                  fontSize: '16px',
+                  fontWeight: '600',
+                  color: darkMode ? '#f9fafb' : '#374151'
                 }}>
                   📝 Original OCR Text
                 </h4>
-                <div style={{ 
-                  background: '#ffffff', 
-                  border: '1px solid #d1d5db', 
-                  borderRadius: '8px', 
+                <div style={{
+                  background: darkMode ? '#111827' : '#ffffff',
+                  border: darkMode ? '1px solid #4b5563' : '1px solid #d1d5db',
+                  borderRadius: '8px',
                   padding: '12px',
                   maxHeight: '200px',
                   overflowY: 'auto'
@@ -3651,17 +3653,17 @@ export default function Events({ darkMode = false, sidebarCollapsed = false }: E
                     fontSize: '12px', 
                     fontFamily: 'monospace',
                     lineHeight: '1.4',
-                    color: '#374151',
+                    color: darkMode ? '#e5e7eb' : '#374151',
                     whiteSpace: 'pre-wrap',
                     wordBreak: 'break-word'
                   }}>
                     {editing.ocr_text}
                   </pre>
                 </div>
-                <p style={{ 
-                  margin: '8px 0 0 0', 
-                  fontSize: '12px', 
-                  color: '#6b7280' 
+                <p style={{
+                  margin: '8px 0 0 0',
+                  fontSize: '12px',
+                  color: darkMode ? '#9ca3af' : '#6b7280'
                 }}>
                   Original text extracted from the image
                 </p>

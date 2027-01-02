@@ -1366,28 +1366,31 @@ export default function Routes({ darkMode = false, sidebarCollapsed = false }: R
                 <label style={{ display: 'block', marginBottom: '6px', fontSize: '14px', fontWeight: '500', color: darkMode ? '#f9fafb' : '#374151' }}>
                   GPX File
                 </label>
-                <input 
-                  ref={fileRef} 
-                  type="file" 
-                  accept=".gpx,application/gpx+xml,application/xml" 
-                  style={{ 
-                    width: '100%', 
-                    padding: '12px', 
-                    border: '1px solid #d1d5db', 
+                <input
+                  ref={fileRef}
+                  type="file"
+                  accept=".gpx,application/gpx+xml,application/xml"
+                  style={{
+                    width: '100%',
+                    padding: '12px',
+                    border: darkMode ? '1px solid #4b5563' : '1px solid #d1d5db',
                     borderRadius: '8px',
                     fontSize: '14px',
-                    background: '#fff'
+                    background: darkMode ? '#374151' : '#fff',
+                    color: darkMode ? '#f9fafb' : '#111827',
+                    colorScheme: darkMode ? 'dark' : 'light'
                   }}
                 />
             {editing?.gpx_url && (
-                  <div style={{ 
-                    marginTop: '8px', 
-                    padding: '8px 12px', 
-                    background: '#f3f4f6', 
+                  <div style={{
+                    marginTop: '8px',
+                    padding: '8px 12px',
+                    background: darkMode ? '#374151' : '#f3f4f6',
+                    color: darkMode ? '#f9fafb' : '#374151',
                     borderRadius: '6px',
                     fontSize: '12px'
                   }}>
-                    <strong>Current:</strong> <a href={editing.gpx_url} target="_blank" rel="noreferrer" style={{ color: '#3b82f6' }}>{editing.gpx_url}</a>
+                    <strong>Current:</strong> <a href={editing.gpx_url} target="_blank" rel="noreferrer" style={{ color: darkMode ? '#60a5fa' : '#2563eb' }}>{editing.gpx_url}</a>
               </div>
             )}
           </div>

@@ -89,6 +89,9 @@ export default function FormField({
     fontSize: '14px',
     background: darkMode ? '#374151' : '#fff',
     color: darkMode ? '#f9fafb' : '#000',
+    // Native control internals (file buttons, date/time picker icons,
+    // select dropdowns, scrollbars) follow the theme too.
+    colorScheme: darkMode ? 'dark' : 'light',
     transition: 'all 0.2s ease',
     outline: 'none'
   }
